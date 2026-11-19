@@ -24,6 +24,7 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatHqRouteImport } from './routes/_chat.hq'
+import { Route as ChatHqIndexRouteImport } from './routes/_chat.hq.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -129,6 +130,11 @@ const ChatHqRoute = ChatHqRouteImport.update({
   id: '/hq',
   path: '/hq',
   getParentRoute: () => ChatRoute,
+} as any)
+const ChatHqIndexRoute = ChatHqIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatHqRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
   ThreadsEnvironmentIdThreadIdRouteImport.update({
@@ -338,6 +344,7 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/hq/': typeof ChatHqIndexRoute
 }
 export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
@@ -346,7 +353,6 @@ export interface FileRoutesByTo {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
-  '/hq': typeof ChatHqRouteWithChildren
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -385,6 +391,7 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/hq': typeof ChatHqIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -434,6 +441,7 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/hq/': typeof ChatHqIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -483,6 +491,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/hq/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/approve-agent'
@@ -491,7 +500,6 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
-    | '/hq'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -530,6 +538,7 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/hq'
   id:
     | '__root__'
     | '/_chat'
@@ -578,6 +587,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/hq/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -698,6 +708,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/hq'
       preLoaderRoute: typeof ChatHqRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/_chat/hq/': {
+      id: '/_chat/hq/'
+      path: '/'
+      fullPath: '/hq/'
+      preLoaderRoute: typeof ChatHqIndexRouteImport
+      parentRoute: typeof ChatHqRoute
     }
     '/threads/$environmentId/$threadId': {
       id: '/threads/$environmentId/$threadId'
@@ -921,10 +938,12 @@ declare module '@tanstack/react-router' {
 
 interface ChatHqRouteChildren {
   ChatHqRoomIdRoute: typeof ChatHqRoomIdRoute
+  ChatHqIndexRoute: typeof ChatHqIndexRoute
 }
 
 const ChatHqRouteChildren: ChatHqRouteChildren = {
   ChatHqRoomIdRoute: ChatHqRoomIdRoute,
+  ChatHqIndexRoute: ChatHqIndexRoute,
 }
 
 const ChatHqRouteWithChildren =
