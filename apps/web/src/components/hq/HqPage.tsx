@@ -1,0 +1,380 @@
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
+import { msg, T } from "gt-react";
+import { MessagesSquare, Send, UsersRound } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import type { HqTimelineEntry } from "../../hq/model";
+import { HQ_AGENTS, HQ_ROOMS, type HqAgent, type HqRoom } from "../../hq/registry";
+import { m } from "../../i18n/messages";
+import { randomUUID } from "../../lib/utils";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
+import { useHqRoomSession } from "./HqRoomSession";
+
+const MESSAGE_LABEL = msg("Write a message");
+const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function ContactAvatar({ agent, group = false }: { agent?: HqAgent | undefined; group?: boolean }) {
+  if (group) {
+    return (
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
+        <UsersRound className="size-4" />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+      style={{ backgroundColor: agent?.color ?? "#78828c" }}
+      aria-hidden="true"
+    >
+      {agent?.shortName ?? "?"}
+    </span>
+  );
+}
+
+function HqRoomListItem({
+  room,
+  active,
+  onSelect,
+}: {
+  room: HqRoom;
+  active: boolean;
+  onSelect: (room: HqRoom) => void;
+}) {
+  const environmentId = usePrimaryEnvironmentId();
+  const { timeline, health } = useHqRoomSession(environmentId, room);
+  const agent =
+    room.kind === "direct" ? HQ_AGENTS.find((item) => item.key === room.agentKey) : undefined;
+  const preview = timeline.at(-1)?.text.replace(/\s+/g, " ").slice(0, 48);
+  return (
+    <button
+      type="button"
+      className={cn(
+        "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
+        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
+      )}
+      onClick={() => onSelect(room)}
+      aria-current={active ? "page" : undefined}
+      data-hq-room={room.id}
+    >
+      <ContactAvatar agent={agent} group={room.kind === "group"} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">{room.name}</span>
+        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+          {preview || m(msg("No messages yet"))}
+        </span>
+      </span>
+      <span
+        className={cn(
+          "size-2 shrink-0 rounded-full",
+          health.kind === "online"
+            ? "bg-success"
+            : health.kind === "offline"
+              ? "bg-destructive"
+              : "bg-muted-foreground/40",
+        )}
+
+        aria-label={health.label}
+      />
+    </button>
+  );
+}
+
+function HqMessageRow({ entry }: { entry: HqTimelineEntry }) {
+  return (
+    <div
+      className={cn("flex gap-2.5", entry.own && "flex-row-reverse")}
+      data-hq-author={entry.authorKey}
+    >
+      <span
+        className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-semibold text-muted-foreground"
+        aria-hidden="true"
+      >
+        {entry.own ? m(msg("You")).slice(0, 1) : entry.authorLabel.slice(0, 1)}
+      </span>
+      <div className={cn("flex min-w-0 max-w-[min(46rem,84%)] flex-col", entry.own && "items-end")}>
+        <div className="mb-1 flex items-center gap-2 px-1 text-2xs text-muted-foreground">
+          <span>{entry.authorLabel}</span>
+          <time dateTime={new Date(DateTime.toEpochMillis(entry.createdAt)).toISOString()}>
+            {TIME_FORMAT.format(new Date(DateTime.toEpochMillis(entry.createdAt)))}
+          </time>
+        </div>
+        <div
+          className={cn(
+            "rounded-2xl px-3.5 py-2.5 text-sm leading-6 break-words whitespace-pre-wrap [overflow-wrap:anywhere]",
+            entry.own ? "rounded-tr-md bg-primary/12" : "rounded-tl-md bg-muted",
+          )}
+        >
+          {entry.text}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HqMembers({ onSelect }: { onSelect: (room: HqRoom) => void }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {HQ_AGENTS.map((agent) => {
+        const room = HQ_ROOMS.find((item) => item.id === agent.key);
+        if (!room) return null;
+        return <HqMemberChip key={agent.key} agent={agent} room={room} onSelect={onSelect} />;
+      })}
+    </div>
+  );
+}
+
+function HqMemberChip({
+  agent,
+  room,
+  onSelect,
+}: {
+  agent: HqAgent;
+  room: HqRoom;
+  onSelect: (room: HqRoom) => void;
+}) {
+  const environmentId = usePrimaryEnvironmentId();
+  const { health } = useHqRoomSession(environmentId, room);
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-1.5 rounded-full border border-border/60 bg-background/60 px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
+      onClick={() => onSelect(room)}
+    >
+      <span
+        className={cn(
+          "size-1.5 rounded-full",
+          health.kind === "online"
+            ? "bg-success"
+            : health.kind === "offline"
+              ? "bg-destructive"
+              : "bg-muted-foreground/40",
+        )}
+      />
+      {agent.name}
+    </button>
+  );
+}
+
+function HqConversation({
+  room,
+  environmentId,
+}: {
+  room: HqRoom;
+  environmentId: EnvironmentId | null;
+}) {
+  const { timeline, projection, health } = useHqRoomSession(environmentId, room);
+  const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [followLatest, setFollowLatest] = useState(true);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const lastMessage = timeline.at(-1);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the DOM viewport with the newest native message.
+  useEffect(() => {
+    if (!followLatest || !lastMessage) return;
+    const element = scrollRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [lastMessage, followLatest]);
+
+  async function sendMessage() {
+    const text = draft.trim();
+    if (!text || !environmentId || sending) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      const result = await dispatch({
+        environmentId,
+        input: {
+          type: "message.dispatch",
+          threadId: ThreadId.make(room.threadId),
+          commandId: CommandId.make(randomUUID()),
+          messageId: MessageId.make(randomUUID()),
+          text,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      setDraft("");
+      setFollowLatest(true);
+      inputRef.current?.focus();
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <>
+      {health.kind === "offline" ? (
+        <div
+          className="mx-3 mt-3 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs whitespace-pre-wrap text-destructive sm:mx-5"
+          role="alert"
+          data-hq-offline
+        >
+          {health.detail}
+        </div>
+      ) : null}
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-5 scrollbar-gutter-both sm:px-6"
+        role="log"
+        aria-label={m(msg("HQ conversation"))}
+        data-hq-timeline
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          setFollowLatest(element.scrollHeight - element.scrollTop - element.clientHeight < 90);
+        }}
+      >
+        {!projection ? (
+          <p className="py-12 text-center text-sm text-muted-foreground">
+            <T>Loading conversation…</T>
+          </p>
+        ) : timeline.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted-foreground">
+            <MessagesSquare className="size-7" />
+            <p className="text-sm">
+              <T>No messages yet. Say hello when you are ready.</T>
+            </p>
+          </div>
+        ) : (
+          <div className="mx-auto flex max-w-4xl flex-col gap-4">
+            {timeline.map((entry) => (
+              <HqMessageRow key={entry.id} entry={entry} />
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="shrink-0 border-t border-border/60 bg-background/70 px-3 py-3 sm:px-5">
+        {sendError ? (
+          <p className="mb-2 text-xs whitespace-pre-wrap text-destructive" role="alert">
+            {sendError}
+          </p>
+        ) : null}
+        <form
+          className="mx-auto flex max-w-4xl items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void sendMessage();
+          }}
+        >
+          <Textarea
+            ref={inputRef}
+            aria-label={m(MESSAGE_LABEL)}
+            placeholder={m(MESSAGE_LABEL)}
+            value={draft}
+            rows={1}
+            className="max-h-36 min-h-10 flex-1 resize-none"
+            disabled={!environmentId || sending}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <Button type="submit" disabled={!draft.trim() || !environmentId || sending}>
+            <Send />
+            <T>Send</T>
+          </Button>
+        </form>
+      </div>
+    </>
+  );
+}
+
+export function HqPage({ roomId }: { roomId: string }) {
+  const environmentId = usePrimaryEnvironmentId();
+  const navigate = useNavigate();
+  const room = HQ_ROOMS.find((item) => item.id === roomId) ?? HQ_ROOMS[0]!;
+  const agent =
+    room.kind === "direct" ? HQ_AGENTS.find((item) => item.key === room.agentKey) : undefined;
+  const selectRoom = (next: HqRoom) => {
+    void navigate({ to: "/hq/$roomId", params: { roomId: next.id } });
+  };
+
+  return (
+    <div className="flex h-full min-h-0 w-full bg-background" data-hq-page>
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-border/60 bg-muted/25 md:flex">
+        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border/60 px-4">
+          <MessagesSquare className="size-4 text-primary" />
+          <h1 className="text-sm font-semibold">HQ</h1>
+          <span className="ml-auto text-2xs text-muted-foreground">
+            <T>Contacts</T>
+          </span>
+        </div>
+        <nav
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
+          aria-label={m(msg("HQ contacts"))}
+        >
+          {HQ_ROOMS.map((item) => (
+            <HqRoomListItem
+              key={item.id}
+              room={item}
+              active={item.id === room.id}
+              onSelect={selectRoom}
+            />
+          ))}
+        </nav>
+        <p className="border-t border-border/60 p-3 text-2xs leading-5 text-muted-foreground">
+          <T>Native seat threads. Your messages and approvals stay in T3 Code.</T>
+        </p>
+      </aside>
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="shrink-0 border-b border-border/60 px-3 py-3 sm:px-5">
+          <div className="flex items-center gap-3">
+            <ContactAvatar agent={agent} group={room.kind === "group"} />
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-sm font-semibold">{room.name}</h2>
+              <p className="mt-0.5 truncate text-2xs text-muted-foreground">
+                {agent?.model ?? m(msg("Concise coordination, only when needed"))}
+              </p>
+            </div>
+          </div>
+          <nav
+            className="mt-3 flex gap-1 overflow-x-auto md:hidden"
+            aria-label={m(msg("HQ contacts"))}
+          >
+            {HQ_ROOMS.map((item) => (
+              <Button
+                key={item.id}
+                type="button"
+                size="xs"
+                variant={item.id === room.id ? "secondary" : "ghost"}
+                className="shrink-0"
+                onClick={() => selectRoom(item)}
+              >
+                {item.kind === "group" ? m(msg("Group")) : item.name}
+              </Button>
+            ))}
+          </nav>
+          {room.kind === "group" ? (
+            <div className="mt-3">
+              <HqMembers onSelect={selectRoom} />
+            </div>
+          ) : null}
+        </header>
+        <HqConversation key={room.id} room={room} environmentId={environmentId} />
+      </section>
+    </div>
+  );
+}

@@ -1,16 +1,25 @@
+import { MessageId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { HQ_AGENTS, HQ_ROOMS } from "./registry";
-import { friendlyHqFailure, hqRoomHealth, toHqTimeline, type HqMessage } from "./model";
+import {
+  friendlyHqFailure,
+  hqRoomHealth,
+  toHqTimeline,
+  type HqFailureItem,
+  type HqMessage,
+} from "./model";
 
-function message(partial: Partial<HqMessage> & Pick<HqMessage, "id">): HqMessage {
+function message(partial: Omit<Partial<HqMessage>, "id"> & { readonly id: string }): HqMessage {
   return {
     role: "user",
     createdBy: "user",
     text: "hello",
-    createdAt: "2026-11-19T06:00:00.000Z",
+    createdAt: DateTime.makeUnsafe("2026-11-19T06:00:00.000Z"),
     streaming: false,
     ...partial,
+    id: MessageId.make(partial.id),
   };
 }
 
@@ -61,7 +70,7 @@ describe("toHqTimeline", () => {
 describe("HQ health", () => {
   it("explains authentication errors with their actual error code", () => {
     const text = friendlyHqFailure({
-      class: "auth_error",
+      class: "permission_error",
       code: "401",
       message: "The selected account is not loaded",
       retryable: false,
@@ -71,25 +80,26 @@ describe("HQ health", () => {
   });
 
   it("shows a recent failure as offline, but not after a newer successful reply", () => {
-    const failure = {
-      type: "error",
-      updatedAt: "2026-11-19T06:01:00.000Z",
-      failure: { class: "rate_limit", code: "429", message: "slow down", retryable: true },
+    const failure: HqFailureItem = {
+      updatedAt: DateTime.makeUnsafe("2026-11-19T06:01:00.000Z"),
+      failure: { class: "usage_limit", code: "429", message: "slow down", retryable: true },
     };
     const now = Date.parse("2026-11-19T07:00:00.000Z");
-    const offline = hqRoomHealth(
-      { status: "live" },
-      { messages: [], visibleTurnItems: [failure] },
-      now,
-    );
+    const offline = hqRoomHealth({ status: "live" }, { messages: [], failures: [failure] }, now);
     expect(offline).toMatchObject({ kind: "offline", label: "掉线" });
     expect(offline.detail).toContain("429 · 请求限流");
 
     const recovered = hqRoomHealth(
       { status: "live" },
       {
-        messages: [message({ id: "ok", role: "assistant", createdAt: "2026-11-19T06:02:00.000Z" })],
-        visibleTurnItems: [failure],
+        messages: [
+          message({
+            id: "ok",
+            role: "assistant",
+            createdAt: DateTime.makeUnsafe("2026-11-19T06:02:00.000Z"),
+          }),
+        ],
+        failures: [failure],
       },
       now,
     );
