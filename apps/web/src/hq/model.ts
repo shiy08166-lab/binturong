@@ -1,20 +1,15 @@
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 import { HQ_AGENTS, hqAgentByThread, type HqRoom } from "./registry";
 
-export type HqMessage = Omit<
-  Pick<
-    OrchestrationV2ThreadProjection["messages"][number],
-    "id" | "role" | "createdBy" | "text" | "createdAt" | "senderThreadId" | "streaming"
-  >,
-  "id" | "createdAt"
-> & {
-  readonly id: string;
-  readonly createdAt: string;
-};
+export type HqMessage = Pick<
+  OrchestrationV2ThreadProjection["messages"][number],
+  "id" | "role" | "createdBy" | "text" | "createdAt" | "senderThreadId" | "streaming"
+>;
 
 export interface HqTimelineEntry extends HqMessage {
   readonly authorKey: string;
@@ -22,12 +17,12 @@ export interface HqTimelineEntry extends HqMessage {
   readonly own: boolean;
 }
 
-export interface HqFailure {
-  readonly class: string;
-  readonly message: string;
-  readonly code?: string | null | undefined;
-  readonly retryable: boolean;
-}
+type HqErrorTurnItem = Extract<
+  OrchestrationV2ThreadProjection["turnItems"][number],
+  { readonly type: "error" }
+>;
+export type HqFailure = HqErrorTurnItem["failure"];
+export type HqFailureItem = Pick<HqErrorTurnItem, "updatedAt" | "failure">;
 
 export type HqHealth =
   | { readonly kind: "connecting"; readonly label: string; readonly detail?: string }
@@ -107,29 +102,19 @@ export function hqRoomHealth(
   projection:
     | {
         readonly messages: readonly HqMessage[];
-        readonly visibleTurnItems: readonly {
-          readonly type: string;
-          readonly updatedAt: string;
-          readonly failure?: HqFailure;
-        }[];
+        readonly failures: readonly HqFailureItem[];
       }
     | undefined,
   now = Date.now(),
 ): HqHealth {
-  const failures =
-    projection?.visibleTurnItems.flatMap((item) =>
-      item.type === "error" && item.failure
-        ? [{ updatedAt: item.updatedAt, failure: item.failure }]
-        : [],
-    ) ?? [];
-  const latestFailure = failures.at(-1);
+  const latestFailure = projection?.failures.at(-1);
   const latestReplyAt = projection?.messages
     .filter((message) => message.role === "assistant")
-    .map((message) => Date.parse(message.createdAt))
+    .map((message) => DateTime.toEpochMillis(message.createdAt))
     .filter(Number.isFinite)
     .at(-1);
   if (latestFailure) {
-    const failedAt = Date.parse(latestFailure.updatedAt);
+    const failedAt = DateTime.toEpochMillis(latestFailure.updatedAt);
     const isNewerThanReply = !latestReplyAt || failedAt > latestReplyAt;
     const isRecent = Number.isFinite(failedAt) && now - failedAt <= RECENT_FAILURE_WINDOW_MS;
     if (isNewerThanReply && isRecent) {
