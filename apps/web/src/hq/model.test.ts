@@ -2,7 +2,7 @@ import { MessageId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { HQ_AGENTS, HQ_ROOMS } from "./registry";
+import { HQ_AGENTS, HQ_GROUP_ROOM, HQ_ROOMS, resolveHqRegistry } from "./registry";
 import {
   friendlyHqFailure,
   hqRoomHealth,
@@ -28,6 +28,51 @@ describe("HQ registry", () => {
     expect(HQ_ROOMS).toHaveLength(5);
     expect(HQ_ROOMS[0]?.kind).toBe("group");
     expect(HQ_ROOMS.slice(1).map((room) => room.id)).toEqual(HQ_AGENTS.map((agent) => agent.key));
+  });
+
+  it("falls back to the built-in registry when host settings hold no saved one", () => {
+    for (const saved of [undefined, null, { agents: [], rooms: [] }]) {
+      const resolved = resolveHqRegistry(saved);
+      expect(resolved.rooms.map((room) => room.id)).toEqual(HQ_ROOMS.map((room) => room.id));
+      expect(resolved.agents.map((agent) => agent.key)).toEqual(HQ_AGENTS.map((a) => a.key));
+    }
+  });
+
+  it("uses a saved registry instead of the built-in one, and drops direct rooms without a member", () => {
+    const resolved = resolveHqRegistry({
+      agents: [
+        {
+          key: "builder",
+          name: "Builder",
+          shortName: "B",
+          seatThreadId: HQ_AGENTS[0]!.seatThreadId,
+          model: "qwen4-max-preview",
+          color: "#123456",
+        },
+      ],
+      rooms: [
+        { ...HQ_GROUP_ROOM, memberKeys: ["builder"] },
+        { ...HQ_GROUP_ROOM, id: "orphan-direct", kind: "direct", agentKey: "ghost" },
+        {
+          ...HQ_GROUP_ROOM,
+          id: "builder",
+          kind: "direct",
+          name: "Builder",
+          agentKey: "builder",
+        },
+      ],
+    });
+    expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
+    expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
+  });
+
+  it("keeps the built-in rooms if a saved registry has no usable room left", () => {
+    const resolved = resolveHqRegistry({
+      agents: [],
+      rooms: [{ ...HQ_GROUP_ROOM, id: "gone", kind: "direct", agentKey: "missing" }],
+    });
+    expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
+    expect(resolved.rooms.length).toBeGreaterThan(0);
   });
 });
 

@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
-import { HQ_AGENTS, hqAgentByThread, type HqRoom } from "./registry";
+import { HQ_AGENTS, hqAgentByThread, hqDirectAgent, type HqAgent, type HqRoom } from "./registry";
 
 export type HqMessage = Pick<
   OrchestrationV2ThreadProjection["messages"][number],
@@ -50,15 +50,18 @@ function isHqBootstrapMessage(text: string): boolean {
   return text.length > 400 && BOOTSTRAP_MARKERS.some((marker) => text.includes(marker));
 }
 
-export function toHqTimeline(messages: readonly HqMessage[], room: HqRoom): HqTimelineEntry[] {
+export function toHqTimeline(
+  messages: readonly HqMessage[],
+  room: HqRoom,
+  agents: readonly HqAgent[] = HQ_AGENTS,
+): HqTimelineEntry[] {
   return messages
     .filter((message) => !isHqBootstrapMessage(message.text))
     .map((message) => {
       const sender = message.senderThreadId;
-      const directAgent =
-        room.kind === "direct" ? HQ_AGENTS.find((agent) => agent.key === room.agentKey) : undefined;
+      const directAgent = hqDirectAgent(agents, room);
       const agent =
-        hqAgentByThread(sender) ?? (message.role === "assistant" ? directAgent : undefined);
+        hqAgentByThread(agents, sender) ?? (message.role === "assistant" ? directAgent : undefined);
       const own = message.role === "user" && message.createdBy === "user" && !sender;
       return {
         ...message,

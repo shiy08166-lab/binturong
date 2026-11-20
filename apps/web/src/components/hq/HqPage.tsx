@@ -6,13 +6,21 @@ import { MessagesSquare, Send, UsersRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { HqTimelineEntry } from "../../hq/model";
-import { HQ_AGENTS, HQ_ROOMS, type HqAgent, type HqRoom } from "../../hq/registry";
+import {
+  hqDirectAgent,
+  hqDirectRoom,
+  resolveHqRegistry,
+  type HqAgent,
+  type HqRegistryView,
+  type HqRoom,
+} from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -47,15 +55,16 @@ function HqRoomListItem({
   room,
   active,
   onSelect,
+  registry,
 }: {
   room: HqRoom;
   active: boolean;
   onSelect: (room: HqRoom) => void;
+  registry: HqRegistryView;
 }) {
   const environmentId = usePrimaryEnvironmentId();
-  const { timeline, health } = useHqRoomSession(environmentId, room);
-  const agent =
-    room.kind === "direct" ? HQ_AGENTS.find((item) => item.key === room.agentKey) : undefined;
+  const { timeline, health } = useHqRoomSession(environmentId, room, registry.agents);
+  const agent = hqDirectAgent(registry.agents, room);
   const preview = timeline.at(-1)?.text.replace(/\s+/g, " ").slice(0, 48);
   return (
     <button
@@ -123,13 +132,27 @@ function HqMessageRow({ entry }: { entry: HqTimelineEntry }) {
   );
 }
 
-function HqMembers({ onSelect }: { onSelect: (room: HqRoom) => void }) {
+function HqMembers({
+  onSelect,
+  registry,
+}: {
+  onSelect: (room: HqRoom) => void;
+  registry: HqRegistryView;
+}) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      {HQ_AGENTS.map((agent) => {
-        const room = HQ_ROOMS.find((item) => item.id === agent.key);
+      {registry.agents.map((agent) => {
+        const room = hqDirectRoom(registry.rooms, agent);
         if (!room) return null;
-        return <HqMemberChip key={agent.key} agent={agent} room={room} onSelect={onSelect} />;
+        return (
+          <HqMemberChip
+            key={agent.key}
+            agent={agent}
+            room={room}
+            onSelect={onSelect}
+            registry={registry}
+          />
+        );
       })}
     </div>
   );
@@ -139,13 +162,15 @@ function HqMemberChip({
   agent,
   room,
   onSelect,
+  registry,
 }: {
   agent: HqAgent;
   room: HqRoom;
   onSelect: (room: HqRoom) => void;
+  registry: HqRegistryView;
 }) {
   const environmentId = usePrimaryEnvironmentId();
-  const { health } = useHqRoomSession(environmentId, room);
+  const { health } = useHqRoomSession(environmentId, room, registry.agents);
   return (
     <button
       type="button"
@@ -170,11 +195,13 @@ function HqMemberChip({
 function HqConversation({
   room,
   environmentId,
+  agents,
 }: {
   room: HqRoom;
   environmentId: EnvironmentId | null;
+  agents: readonly HqAgent[];
 }) {
-  const { timeline, projection, health } = useHqRoomSession(environmentId, room);
+  const { timeline, projection, health } = useHqRoomSession(environmentId, room, agents);
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -305,9 +332,10 @@ function HqConversation({
 export function HqPage({ roomId }: { roomId: string }) {
   const environmentId = usePrimaryEnvironmentId();
   const navigate = useNavigate();
-  const room = HQ_ROOMS.find((item) => item.id === roomId) ?? HQ_ROOMS[0]!;
-  const agent =
-    room.kind === "direct" ? HQ_AGENTS.find((item) => item.key === room.agentKey) : undefined;
+  const savedRegistry = usePrimarySettings((settings) => settings.hqRegistry);
+  const registry = resolveHqRegistry(savedRegistry);
+  const room = registry.rooms.find((item) => item.id === roomId) ?? registry.rooms[0]!;
+  const agent = hqDirectAgent(registry.agents, room);
   const selectRoom = (next: HqRoom) => {
     void navigate({ to: "/hq/$roomId", params: { roomId: next.id } });
   };
@@ -326,12 +354,13 @@ export function HqPage({ roomId }: { roomId: string }) {
           className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
           aria-label={m(msg("HQ contacts"))}
         >
-          {HQ_ROOMS.map((item) => (
+          {registry.rooms.map((item) => (
             <HqRoomListItem
               key={item.id}
               room={item}
               active={item.id === room.id}
               onSelect={selectRoom}
+              registry={registry}
             />
           ))}
         </nav>
@@ -354,7 +383,7 @@ export function HqPage({ roomId }: { roomId: string }) {
             className="mt-3 flex gap-1 overflow-x-auto md:hidden"
             aria-label={m(msg("HQ contacts"))}
           >
-            {HQ_ROOMS.map((item) => (
+            {registry.rooms.map((item) => (
               <Button
                 key={item.id}
                 type="button"
@@ -369,11 +398,16 @@ export function HqPage({ roomId }: { roomId: string }) {
           </nav>
           {room.kind === "group" ? (
             <div className="mt-3">
-              <HqMembers onSelect={selectRoom} />
+              <HqMembers onSelect={selectRoom} registry={registry} />
             </div>
           ) : null}
         </header>
-        <HqConversation key={room.id} room={room} environmentId={environmentId} />
+        <HqConversation
+          key={room.id}
+          room={room}
+          environmentId={environmentId}
+          agents={registry.agents}
+        />
       </section>
     </div>
   );

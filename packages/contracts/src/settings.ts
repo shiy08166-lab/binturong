@@ -54,6 +54,7 @@ import {
   ProviderDriverKind,
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
+import { EMPTY_HQ_REGISTRY, HqRegistry } from "./hqRegistry.ts";
 import {
   CloudSpeechModelId,
   SpeechAcceleration,
@@ -1364,6 +1365,8 @@ export const CloudSpeechCredentials = Schema.Struct({
 });
 
 export const ServerSettings = Schema.Struct({
+  /** Empty means "use the built-in four contacts"; a saved registry is authoritative. */
+  hqRegistry: HqRegistry.pipe(Schema.withDecodingDefault(Effect.succeed(EMPTY_HQ_REGISTRY))),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -1802,6 +1805,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  hqRegistry: Schema.optionalKey(HqRegistry),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),

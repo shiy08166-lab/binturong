@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId, type HqRegistry, type HqRoomSetting } from "@t3tools/contracts";
 
 export interface HqAgent {
   readonly key: string;
@@ -9,23 +9,17 @@ export interface HqAgent {
   readonly color: string;
 }
 
-export type HqRoom =
-  | {
-      readonly id: string;
-      readonly kind: "group";
-      readonly name: string;
-      readonly threadId: ThreadId;
-      readonly memberKeys: readonly string[];
-    }
-  | {
-      readonly id: string;
-      readonly kind: "direct";
-      readonly name: string;
-      readonly threadId: ThreadId;
-      readonly agentKey: string;
-    };
+export type HqRoom = HqRoomSetting;
 
-/** Personal HQ registry. Later phases can hydrate this same shape from user settings. */
+export interface HqRegistryView {
+  readonly agents: readonly HqAgent[];
+  readonly rooms: readonly HqRoom[];
+}
+
+/**
+ * Built-in registry: today's four contacts and five rooms. A saved registry in host
+ * settings wins; this stays as the fallback so a fresh install still opens HQ.
+ */
 export const HQ_AGENTS: readonly HqAgent[] = [
   {
     key: "dsh",
@@ -61,14 +55,16 @@ export const HQ_AGENTS: readonly HqAgent[] = [
   },
 ];
 
+export const HQ_GROUP_ROOM: HqRoom = {
+  id: "group",
+  kind: "group",
+  name: "HQ · 四家群聊",
+  threadId: ThreadId.make("mcp:d8783261-4d49-461d-8002-88728239aeb8"),
+  memberKeys: HQ_AGENTS.map((agent) => agent.key),
+};
+
 export const HQ_ROOMS: readonly HqRoom[] = [
-  {
-    id: "group",
-    kind: "group",
-    name: "HQ · 四家群聊",
-    threadId: ThreadId.make("mcp:d8783261-4d49-461d-8002-88728239aeb8"),
-    memberKeys: HQ_AGENTS.map((agent) => agent.key),
-  },
+  HQ_GROUP_ROOM,
   ...HQ_AGENTS.map((agent): HqRoom => ({
     id: agent.key,
     kind: "direct",
@@ -78,7 +74,45 @@ export const HQ_ROOMS: readonly HqRoom[] = [
   })),
 ];
 
-export function hqAgentByThread(threadId: string | null | undefined): HqAgent | undefined {
+const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS };
+
+/**
+ * A saved registry may name a contact that no longer exists (or was never written),
+ * so drop direct rooms without a member and rooms that duplicate an id. Anything that
+ * leaves no usable room falls back to the built-in registry instead of an empty HQ.
+ */
+export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegistryView {
+  const agents = saved && saved.agents.length > 0 ? saved.agents : null;
+  const rooms = saved && saved.rooms.length > 0 ? saved.rooms : null;
+  if (!agents && !rooms) return BUILT_IN;
+  const resolvedAgents: readonly HqAgent[] = agents ?? HQ_AGENTS;
+  const agentKeys = new Set(resolvedAgents.map((agent) => agent.key));
+  const seenRoomIds = new Set<string>();
+  const resolvedRooms = (rooms ?? HQ_ROOMS).filter((room) => {
+    if (room.kind === "direct" && !agentKeys.has(room.agentKey)) return false;
+    if (seenRoomIds.has(room.id)) return false;
+    seenRoomIds.add(room.id);
+    return true;
+  });
+  if (resolvedRooms.length === 0) return BUILT_IN;
+  return { agents: resolvedAgents, rooms: resolvedRooms };
+}
+
+export function hqAgentByThread(
+  agents: readonly HqAgent[],
+  threadId: string | null | undefined,
+): HqAgent | undefined {
   if (!threadId) return undefined;
-  return HQ_AGENTS.find((agent) => agent.seatThreadId === threadId);
+  return agents.find((agent) => agent.seatThreadId === threadId);
+}
+
+export function hqDirectAgent(
+  agents: readonly HqAgent[],
+  room: HqRoom | undefined,
+): HqAgent | undefined {
+  return room?.kind === "direct" ? agents.find((agent) => agent.key === room.agentKey) : undefined;
+}
+
+export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom | undefined {
+  return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
