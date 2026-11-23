@@ -2,7 +2,17 @@ import { MessageId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { HQ_AGENTS, HQ_GROUP_ROOM, HQ_ROOMS, resolveHqRegistry } from "./registry";
+import {
+  HQ_AGENTS,
+  HQ_GROUP_ROOM,
+  HQ_ROOMS,
+  hqRegistryRemoveAgent,
+  hqRegistryRemoveRoom,
+  hqRegistryToEditable,
+  hqRegistryUpsertAgent,
+  hqRegistryUpsertRoom,
+  resolveHqRegistry,
+} from "./registry";
 import {
   friendlyHqFailure,
   hqRoomHealth,
@@ -149,5 +159,50 @@ describe("HQ health", () => {
       now,
     );
     expect(recovered.kind).toBe("online");
+  });
+});
+
+describe("HQ registry editing", () => {
+  it("edits a copy of what HQ currently shows, including the built-in fallback", () => {
+    const editable = hqRegistryToEditable(undefined);
+    expect(editable.agents.map((agent) => agent.key)).toEqual(HQ_AGENTS.map((agent) => agent.key));
+    expect(editable.rooms).toHaveLength(HQ_ROOMS.length);
+    expect(editable.agents[0]).not.toBe(HQ_AGENTS[0]);
+    expect(editable.agents[0]!.name).toBe(HQ_AGENTS[0]!.name);
+  });
+
+  it("renames a contact and a room in place without duplicating rows", () => {
+    const start = hqRegistryToEditable(undefined);
+    const renamedAgents = hqRegistryUpsertAgent(start, { ...start.agents[0]!, name: "总管" });
+    expect(renamedAgents.agents).toHaveLength(start.agents.length);
+    expect(renamedAgents.agents[0]!.name).toBe("总管");
+
+    const renamedRooms = hqRegistryUpsertRoom(start, { ...start.rooms[0]!, name: "决策群" });
+    expect(renamedRooms.rooms).toHaveLength(start.rooms.length);
+    expect(renamedRooms.rooms[0]!.name).toBe("决策群");
+  });
+
+  it("drops a removed contact's direct room and its group membership", () => {
+    const start = hqRegistryToEditable(undefined);
+    const key = start.agents[0]!.key;
+    const next = hqRegistryRemoveAgent(start, key);
+    expect(next.agents.map((agent) => agent.key)).not.toContain(key);
+    expect(next.rooms.some((room) => room.kind === "direct" && room.agentKey === key)).toBe(false);
+    const group = next.rooms.find((room) => room.kind === "group");
+    if (group?.kind === "group") expect(group.memberKeys).not.toContain(key);
+    expect(resolveHqRegistry(next).agents.map((agent) => agent.key)).toEqual(
+      start.agents.slice(1).map((agent) => agent.key),
+    );
+  });
+
+  it("removes a room but keeps the rest, and removing everything falls back to built-in", () => {
+    const start = hqRegistryToEditable(undefined);
+    const next = hqRegistryRemoveRoom(start, start.rooms[1]!.id);
+    expect(next.rooms.map((room) => room.id)).not.toContain(start.rooms[1]!.id);
+    expect(next.rooms.length).toBe(start.rooms.length - 1);
+
+    expect(resolveHqRegistry({ agents: [], rooms: [] }).rooms.map((room) => room.id)).toEqual(
+      HQ_ROOMS.map((room) => room.id),
+    );
   });
 });

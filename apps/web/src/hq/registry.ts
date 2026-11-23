@@ -116,3 +116,56 @@ export function hqDirectAgent(
 export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom | undefined {
   return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
+
+/** An editable snapshot of what HQ currently shows (saved registry or the built-in one). */
+export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRegistry {
+  const view = resolveHqRegistry(saved);
+  return {
+    agents: view.agents.map((agent) => ({ ...agent })),
+    rooms: view.rooms.map((room) => ({ ...room })),
+  };
+}
+
+export function hqRegistryUpsertAgent(
+  registry: HqRegistry,
+  agent: HqRegistry["agents"][number],
+): HqRegistry {
+  const exists = registry.agents.some((current) => current.key === agent.key);
+  return {
+    ...registry,
+    agents: exists
+      ? registry.agents.map((current) => (current.key === agent.key ? agent : current))
+      : [...registry.agents, agent],
+  };
+}
+
+/** Removing a contact also drops its direct room and its membership in every group. */
+export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegistry {
+  return {
+    agents: registry.agents.filter((agent) => agent.key !== key),
+    rooms: registry.rooms
+      .filter((room) => room.kind !== "direct" || room.agentKey !== key)
+      .map((room) =>
+        room.kind === "group"
+          ? { ...room, memberKeys: room.memberKeys.filter((memberKey) => memberKey !== key) }
+          : room,
+      ),
+  };
+}
+
+export function hqRegistryUpsertRoom(
+  registry: HqRegistry,
+  room: HqRegistry["rooms"][number],
+): HqRegistry {
+  const exists = registry.rooms.some((current) => current.id === room.id);
+  return {
+    ...registry,
+    rooms: exists
+      ? registry.rooms.map((current) => (current.id === room.id ? room : current))
+      : [...registry.rooms, room],
+  };
+}
+
+export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegistry {
+  return { ...registry, rooms: registry.rooms.filter((room) => room.id !== id) };
+}
