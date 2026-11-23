@@ -95,7 +95,112 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     return true;
   });
   if (resolvedRooms.length === 0) return BUILT_IN;
-  return { agents: resolvedAgents, rooms: resolvedRooms };
+  return { agents: resolvedAgents, rooms: normalizeHqRoomParents(resolvedRooms) };
+}
+
+export interface HqRoomNode {
+  readonly room: HqRoom;
+  readonly depth: number;
+}
+
+/** A room may point at a deleted room, at itself, or sit in a cycle. Show it at the top
+ *  level instead of hiding it, so one bad edit never makes a room unreachable. */
+export function normalizeHqRoomParents(rooms: readonly HqRoom[]): readonly HqRoom[] {
+  const byId = new Map(rooms.map((room) => [room.id, room]));
+  return rooms.map((room) => {
+    const parentId = room.parentRoomId;
+    if (!parentId || parentId === room.id || !byId.has(parentId)) return withoutParent(room);
+    const seen = new Set<string>([room.id]);
+    let cursor = byId.get(parentId);
+    while (cursor) {
+      if (seen.has(cursor.id)) return withoutParent(room);
+      seen.add(cursor.id);
+      cursor = cursor.parentRoomId ? byId.get(cursor.parentRoomId) : undefined;
+    }
+    return room;
+  });
+}
+
+function withoutParent(room: HqRoom): HqRoom {
+  if (room.parentRoomId === undefined) return room;
+  const { parentRoomId: _dropped, ...rest } = room;
+  return rest as HqRoom;
+}
+
+/** Depth-first room order (roots first, then their children), with depth for indentation. */
+export function hqRoomTree(rooms: readonly HqRoom[]): readonly HqRoomNode[] {
+  const normalized = normalizeHqRoomParents(rooms);
+  const children = new Map<string, HqRoom[]>();
+  const roots: HqRoom[] = [];
+  for (const room of normalized) {
+    const parentId = room.parentRoomId;
+    if (!parentId) {
+      roots.push(room);
+      continue;
+    }
+    const bucket = children.get(parentId);
+    if (bucket) bucket.push(room);
+    else children.set(parentId, [room]);
+  }
+  const nodes: HqRoomNode[] = [];
+  const visited = new Set<string>();
+  const walk = (room: HqRoom, depth: number) => {
+    if (visited.has(room.id)) return;
+    visited.add(room.id);
+    nodes.push({ room, depth });
+    for (const child of children.get(room.id) ?? []) walk(child, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+  for (const room of normalized) if (!visited.has(room.id)) walk(room, 0);
+  return nodes;
+}
+
+export function hqRoomDepth(rooms: readonly HqRoom[], roomId: string): number {
+  return hqRoomTree(rooms).find((node) => node.room.id === roomId)?.depth ?? 0;
+}
+
+/** Every room below the given room, used to keep a room from being moved under its own child. */
+export function hqRoomDescendantIds(rooms: readonly HqRoom[], roomId: string): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const stack = [roomId];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const room of rooms) {
+      if (room.parentRoomId === current && !ids.has(room.id)) {
+        ids.add(room.id);
+        stack.push(room.id);
+      }
+    }
+  }
+  return ids;
+}
+
+/** Candidate parents for a room: itself and its descendants excluded. */
+export function hqRoomParentOptions(rooms: readonly HqRoom[], roomId: string): readonly HqRoom[] {
+  const excluded = new Set(hqRoomDescendantIds(rooms, roomId));
+  excluded.add(roomId);
+  return rooms.filter((room) => !excluded.has(room.id));
+}
+
+/** Set or clear a room's parent. Returns the registry unchanged when the move would cycle. */
+export function hqRegistrySetRoomParent(
+  registry: HqRegistry,
+  roomId: string,
+  parentRoomId: string | null,
+): HqRegistry {
+  if (parentRoomId !== null) {
+    if (parentRoomId === roomId) return registry;
+    if (hqRoomDescendantIds(registry.rooms, roomId).has(parentRoomId)) return registry;
+    if (!registry.rooms.some((room) => room.id === parentRoomId)) return registry;
+  }
+  return {
+    ...registry,
+    rooms: registry.rooms.map((room) => {
+      if (room.id !== roomId) return room;
+      if (parentRoomId === null) return withoutParent(room);
+      return { ...room, parentRoomId };
+    }),
+  };
 }
 
 export function hqAgentByThread(

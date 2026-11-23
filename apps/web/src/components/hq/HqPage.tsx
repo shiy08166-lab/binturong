@@ -9,6 +9,7 @@ import type { HqTimelineEntry } from "../../hq/model";
 import {
   hqDirectAgent,
   hqDirectRoom,
+  hqRoomTree,
   resolveHqRegistry,
   type HqAgent,
   type HqRegistryView,
@@ -53,11 +54,13 @@ function ContactAvatar({ agent, group = false }: { agent?: HqAgent | undefined; 
 
 function HqRoomListItem({
   room,
+  depth,
   active,
   onSelect,
   registry,
 }: {
   room: HqRoom;
+  depth: number;
   active: boolean;
   onSelect: (room: HqRoom) => void;
   registry: HqRegistryView;
@@ -76,6 +79,8 @@ function HqRoomListItem({
       onClick={() => onSelect(room)}
       aria-current={active ? "page" : undefined}
       data-hq-room={room.id}
+      data-hq-depth={depth}
+      style={depth > 0 ? { paddingLeft: `${12 + depth * 16}px` } : undefined}
     >
       <ContactAvatar agent={agent} group={room.kind === "group"} />
       <span className="min-w-0 flex-1">
@@ -354,10 +359,11 @@ export function HqPage({ roomId }: { roomId: string }) {
           className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
           aria-label={m(msg("HQ contacts"))}
         >
-          {registry.rooms.map((item) => (
+          {hqRoomTree(registry.rooms).map(({ room: item, depth }) => (
             <HqRoomListItem
               key={item.id}
               room={item}
+              depth={depth}
               active={item.id === room.id}
               onSelect={selectRoom}
               registry={registry}
@@ -392,7 +398,7 @@ export function HqPage({ roomId }: { roomId: string }) {
                 className="shrink-0"
                 onClick={() => selectRoom(item)}
               >
-                {item.kind === "group" ? m(msg("Group")) : item.name}
+                {(room.parentRoomId ? m(msg("Nested")) + " " : "") + item.name}
               </Button>
             ))}
           </nav>

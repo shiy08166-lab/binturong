@@ -8,10 +8,16 @@ import {
   HQ_ROOMS,
   hqRegistryRemoveAgent,
   hqRegistryRemoveRoom,
+  hqRegistrySetRoomParent,
   hqRegistryToEditable,
   hqRegistryUpsertAgent,
   hqRegistryUpsertRoom,
+  hqRoomDescendantIds,
+  hqRoomParentOptions,
+  hqRoomTree,
+  normalizeHqRoomParents,
   resolveHqRegistry,
+  type HqRoom,
 } from "./registry";
 import {
   friendlyHqFailure,
@@ -204,5 +210,86 @@ describe("HQ registry editing", () => {
     expect(resolveHqRegistry({ agents: [], rooms: [] }).rooms.map((room) => room.id)).toEqual(
       HQ_ROOMS.map((room) => room.id),
     );
+  });
+});
+
+function treeRoom(id: string, parentRoomId?: string): HqRoom {
+  return {
+    id,
+    kind: "group",
+    name: id,
+    threadId: HQ_GROUP_ROOM.threadId,
+    memberKeys: [],
+    ...(parentRoomId ? { parentRoomId } : {}),
+  };
+}
+
+function treeFixture(): readonly HqRoom[] {
+  return [
+    treeRoom("root"),
+    treeRoom("child", "root"),
+    treeRoom("grandchild", "child"),
+    treeRoom("second"),
+  ];
+}
+
+describe("HQ room tree", () => {
+  it("orders roots before their descendants and reports depth", () => {
+    const nodes = hqRoomTree(treeFixture());
+    expect(nodes.map((node) => [node.room.id, node.depth])).toEqual([
+      ["root", 0],
+      ["child", 1],
+      ["grandchild", 2],
+      ["second", 0],
+    ]);
+  });
+
+  it("shows a room whose parent is gone at the top level instead of dropping it", () => {
+    const normalized = normalizeHqRoomParents([treeRoom("lonely", "missing")]);
+    expect(normalized[0]?.parentRoomId).toBeUndefined();
+    expect(hqRoomTree([treeRoom("lonely", "missing")]).map((node) => node.depth)).toEqual([0]);
+  });
+
+  it("breaks a parent cycle without losing either room", () => {
+    const nodes = hqRoomTree([treeRoom("a", "b"), treeRoom("b", "a")]);
+    expect(nodes.map((node) => node.room.id).sort()).toEqual(["a", "b"]);
+    expect(nodes.every((node) => node.depth === 0)).toBe(true);
+  });
+
+  it("refuses to move a room under itself or one of its descendants", () => {
+    const registry = {
+      agents: [...hqRegistryToEditable(undefined).agents],
+      rooms: [...treeFixture()],
+    };
+    expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
+    expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
+    expect(hqRoomDescendantIds(registry.rooms, "root")).toEqual(new Set(["child", "grandchild"]));
+    expect(hqRoomParentOptions(registry.rooms, "root").map((item) => item.id)).toEqual(["second"]);
+  });
+
+  it("moves a room under a valid parent and can move it back to the top level", () => {
+    const registry = {
+      agents: [...hqRegistryToEditable(undefined).agents],
+      rooms: [...treeFixture()],
+    };
+    const nested = hqRegistrySetRoomParent(registry, "second", "root");
+    expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
+    const cleared = hqRegistrySetRoomParent(nested, "second", null);
+    expect(cleared.rooms.find((item) => item.id === "second")?.parentRoomId).toBeUndefined();
+  });
+
+  it("makes children of a removed room top level so they stay reachable", () => {
+    const start = hqRegistryToEditable(undefined);
+    const parentId = start.rooms[0]!.id;
+    const withChild = hqRegistryUpsertRoom(start, {
+      ...start.rooms[0]!,
+      id: "child-room",
+      name: "child",
+      parentRoomId: parentId,
+    });
+    const next = hqRegistryRemoveRoom(withChild, parentId);
+    const resolved = resolveHqRegistry({ agents: [...next.agents], rooms: [...next.rooms] });
+    const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
+    expect(child?.depth).toBe(0);
   });
 });
