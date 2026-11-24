@@ -201,14 +201,19 @@ function HqConversation({
   room,
   environmentId,
   agents,
+  draft,
+  onDraftChange,
+  onResync,
 }: {
   room: HqRoom;
   environmentId: EnvironmentId | null;
   agents: readonly HqAgent[];
+  draft: string;
+  onDraftChange: (next: string) => void;
+  onResync: () => void;
 }) {
-  const { timeline, projection, health } = useHqRoomSession(environmentId, room, agents);
+  const { timeline, projection, health, recovery } = useHqRoomSession(environmentId, room, agents);
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
-  const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
@@ -244,7 +249,7 @@ function HqConversation({
         },
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      setDraft("");
+      onDraftChange("");
       setFollowLatest(true);
       inputRef.current?.focus();
     } catch (error) {
@@ -263,6 +268,21 @@ function HqConversation({
           data-hq-offline
         >
           {health.detail}
+        </div>
+      ) : null}
+      {recovery.label ? (
+        <div
+          className="mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:mx-5"
+          role="status"
+          data-hq-recovery
+        >
+          <span className="font-medium text-foreground">{recovery.label}</span>
+          {recovery.detail ? <span className="min-w-0 flex-1">{recovery.detail}</span> : null}
+          {recovery.actionLabel ? (
+            <Button type="button" size="xs" variant="secondary" onClick={onResync}>
+              {recovery.actionLabel}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div
@@ -316,7 +336,7 @@ function HqConversation({
             rows={1}
             className="max-h-36 min-h-10 flex-1 resize-none"
             disabled={!environmentId || sending}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
@@ -341,6 +361,11 @@ export function HqPage({ roomId }: { roomId: string }) {
   const registry = resolveHqRegistry(savedRegistry);
   const room = registry.rooms.find((item) => item.id === roomId) ?? registry.rooms[0]!;
   const agent = hqDirectAgent(registry.agents, room);
+  const [draft, setDraft] = useState("");
+  // Bumping the epoch remounts the room session, which unsubscribes and takes a fresh snapshot:
+  // that is the native refetch behind "resync", and it leaves the typed draft in place.
+  const [resyncEpoch, setResyncEpoch] = useState(0);
+  const resync = () => setResyncEpoch((current) => current + 1);
   const selectRoom = (next: HqRoom) => {
     void navigate({ to: "/hq/$roomId", params: { roomId: next.id } });
   };
@@ -409,10 +434,13 @@ export function HqPage({ roomId }: { roomId: string }) {
           ) : null}
         </header>
         <HqConversation
-          key={room.id}
+          key={`${room.id}:${resyncEpoch}`}
           room={room}
           environmentId={environmentId}
           agents={registry.agents}
+          draft={draft}
+          onDraftChange={setDraft}
+          onResync={resync}
         />
       </section>
     </div>

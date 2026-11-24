@@ -1,18 +1,35 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 
-import { hqRoomHealth, toHqTimeline } from "../../hq/model";
+import { hqRoomHealth, toHqTimeline, type HqHealth, type HqTimelineEntry } from "../../hq/model";
+import { hqRecoveryBanner, hqRoomRecovery, type HqRecoveryBanner } from "../../hq/recovery";
 import type { HqAgent, HqRoom } from "../../hq/registry";
 import { useEnvironmentThread } from "../../state/threads";
 
-/** A view of the canonical seat thread; HQ never owns a second message store. */
+export interface HqRoomSession {
+  readonly connection: EnvironmentThreadState;
+  readonly projection: OrchestrationV2ThreadProjection | undefined;
+  readonly timeline: readonly HqTimelineEntry[];
+  readonly health: HqHealth;
+  /** Freshness of this room, and whether the user should refetch it. */
+  readonly recovery: HqRecoveryBanner;
+}
+
+/**
+ * A view of the canonical seat thread; HQ never owns a second message store.
+ *
+ * C4 turns the native connection status into the freshness the user needs to read alongside the
+ * conversation, and reports when the snapshot on screen is not the live one.
+ */
 export function useHqRoomSession(
   environmentId: EnvironmentId | null,
   room: HqRoom,
   agents: readonly HqAgent[],
-) {
+): HqRoomSession {
   const connection = useEnvironmentThread(environmentId, room.threadId);
   const projection = connection.data._tag === "Some" ? connection.data.value : undefined;
   const timeline = projection ? toHqTimeline(projection.messages, room, agents) : [];
+
   const health = hqRoomHealth(
     {
       status: connection.status,
@@ -27,5 +44,14 @@ export function useHqRoomSession(
         }
       : undefined,
   );
-  return { connection, projection, timeline, health };
+
+  const recovery = hqRecoveryBanner(
+    hqRoomRecovery({
+      status: connection.status,
+      hasConnectionError: connection.error._tag === "Some",
+      historyError: connection.history.error,
+    }),
+  );
+
+  return { connection, projection, timeline, health, recovery };
 }

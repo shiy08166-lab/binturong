@@ -155,10 +155,6 @@ export function hqRoomTree(rooms: readonly HqRoom[]): readonly HqRoomNode[] {
   return nodes;
 }
 
-export function hqRoomDepth(rooms: readonly HqRoom[], roomId: string): number {
-  return hqRoomTree(rooms).find((node) => node.room.id === roomId)?.depth ?? 0;
-}
-
 /** Every room below the given room, used to keep a room from being moved under its own child. */
 export function hqRoomDescendantIds(rooms: readonly HqRoom[], roomId: string): ReadonlySet<string> {
   const ids = new Set<string>();
