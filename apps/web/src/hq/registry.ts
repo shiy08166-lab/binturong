@@ -1,4 +1,9 @@
-import { ThreadId, type HqRegistry, type HqRoomSetting } from "@t3tools/contracts";
+import {
+  ThreadId,
+  type HqRegistry,
+  type HqRoomSetting,
+  type HqTaskSetting,
+} from "@t3tools/contracts";
 
 export interface HqAgent {
   readonly key: string;
@@ -10,10 +15,12 @@ export interface HqAgent {
 }
 
 export type HqRoom = HqRoomSetting;
+export type HqTask = HqTaskSetting;
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
   readonly rooms: readonly HqRoom[];
+  readonly tasks: readonly HqTask[];
 }
 
 /**
@@ -74,7 +81,7 @@ export const HQ_ROOMS: readonly HqRoom[] = [
   })),
 ];
 
-const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS };
+const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS, tasks: [] };
 
 /**
  * A saved registry may name a contact that no longer exists (or was never written),
@@ -95,7 +102,11 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     return true;
   });
   if (resolvedRooms.length === 0) return BUILT_IN;
-  return { agents: resolvedAgents, rooms: normalizeHqRoomParents(resolvedRooms) };
+  const normalizedRooms = normalizeHqRoomParents(resolvedRooms);
+  const roomIds = new Set(normalizedRooms.map((room) => room.id));
+  // A task whose room is gone has nowhere to be discussed, so it is not part of the view.
+  const tasks = (saved?.tasks ?? []).filter((task) => roomIds.has(task.roomId));
+  return { agents: resolvedAgents, rooms: normalizedRooms, tasks };
 }
 
 export interface HqRoomNode {
@@ -218,12 +229,21 @@ export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom |
   return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
 
+/** Tasks discussed in one room, open work first so finished branches sink to the bottom. */
+export function hqTasksForRoom(tasks: readonly HqTask[], roomId: string): readonly HqTask[] {
+  const rank: Readonly<Record<HqTask["status"], number>> = { in_progress: 0, open: 1, done: 2 };
+  return tasks
+    .filter((task) => task.roomId === roomId)
+    .sort((left, right) => rank[left.status] - rank[right.status]);
+}
+
 /** An editable snapshot of what HQ currently shows (saved registry or the built-in one). */
 export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRegistry {
   const view = resolveHqRegistry(saved);
   return {
     agents: view.agents.map((agent) => ({ ...agent })),
     rooms: view.rooms.map((room) => ({ ...room })),
+    tasks: view.tasks.map((task) => ({ ...task })),
   };
 }
 
@@ -243,6 +263,7 @@ export function hqRegistryUpsertAgent(
 /** Removing a contact also drops its direct room and its membership in every group. */
 export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegistry {
   return {
+    ...registry,
     agents: registry.agents.filter((agent) => agent.key !== key),
     rooms: registry.rooms
       .filter((room) => room.kind !== "direct" || room.agentKey !== key)
@@ -251,6 +272,11 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
           ? { ...room, memberKeys: room.memberKeys.filter((memberKey) => memberKey !== key) }
           : room,
       ),
+    tasks: registry.tasks.map((task) => {
+      if (task.agentKey !== key) return task;
+      const { agentKey: _dropped, ...rest } = task;
+      return rest as HqTask;
+    }),
   };
 }
 
@@ -267,6 +293,36 @@ export function hqRegistryUpsertRoom(
   };
 }
 
+/** Removing a room also removes the tasks discussed in it. */
 export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegistry {
-  return { ...registry, rooms: registry.rooms.filter((room) => room.id !== id) };
+  return {
+    ...registry,
+    rooms: registry.rooms.filter((room) => room.id !== id),
+    tasks: registry.tasks.filter((task) => task.roomId !== id),
+  };
+}
+
+export function hqRegistryUpsertTask(registry: HqRegistry, task: HqTask): HqRegistry {
+  const exists = registry.tasks.some((current) => current.id === task.id);
+  return {
+    ...registry,
+    tasks: exists
+      ? registry.tasks.map((current) => (current.id === task.id ? task : current))
+      : [...registry.tasks, task],
+  };
+}
+
+export function hqRegistryRemoveTask(registry: HqRegistry, id: string): HqRegistry {
+  return { ...registry, tasks: registry.tasks.filter((task) => task.id !== id) };
+}
+
+export function hqRegistrySetTaskStatus(
+  registry: HqRegistry,
+  id: string,
+  status: HqTask["status"],
+): HqRegistry {
+  return {
+    ...registry,
+    tasks: registry.tasks.map((task) => (task.id === id ? { ...task, status } : task)),
+  };
 }

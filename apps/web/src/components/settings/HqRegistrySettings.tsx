@@ -5,6 +5,9 @@ import { useGT } from "gt-react";
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import {
   hqRegistryRemoveAgent,
+  hqRegistryRemoveTask,
+  hqRegistrySetTaskStatus,
+  hqRegistryUpsertTask,
   hqRegistryRemoveRoom,
   hqRegistrySetRoomParent,
   hqRegistryToEditable,
@@ -13,14 +16,23 @@ import {
   hqRoomParentOptions,
   hqRoomTree,
 } from "../../hq/registry";
+import type { HqTask } from "../../hq/registry";
 import { m } from "../../i18n/messages";
+import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const TOP_LEVEL = "";
+const ROOM_ONLY = "";
 const NO_PARENT = msg("Top level");
+const NO_AGENT = msg("Room only");
+const TASK_STATUS_LABELS: Readonly<Record<HqTask["status"], string>> = {
+  open: msg("Open"),
+  in_progress: msg("In progress"),
+  done: msg("Done"),
+};
 
 function NameField({
   value,
@@ -66,6 +78,22 @@ export function HqRegistrySettingsPanel() {
   const updateSettings = useUpdatePrimarySettings();
   const registry = hqRegistryToEditable(saved);
   const tree = hqRoomTree(registry.rooms);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [newTaskRoomId, setNewTaskRoomId] = useState(registry.rooms[0]?.id ?? "");
+  const [newTaskAgentKey, setNewTaskAgentKey] = useState(ROOM_ONLY);
+  const addTask = () => {
+    const title = newTaskTitle.trim();
+    if (title.length === 0 || newTaskRoomId.length === 0) return;
+    const task: HqTask = {
+      id: randomUUID(),
+      title,
+      roomId: newTaskRoomId,
+      status: "open",
+      ...(newTaskAgentKey.length > 0 ? { agentKey: newTaskAgentKey } : {}),
+    };
+    save(hqRegistryUpsertTask(registry, task));
+    setNewTaskTitle("");
+  };
   const save = (next: ReturnType<typeof hqRegistryToEditable>) => {
     updateSettings({ hqRegistry: next });
   };
@@ -175,6 +203,141 @@ export function HqRegistrySettingsPanel() {
         })}
       </SettingsSection>
 
+      <SettingsSection id="hq-tasks" title={gt("Tasks")}>
+        {registry.tasks.length === 0 ? (
+          <SettingsRow
+            title={gt("No task branches")}
+            description={gt(
+              "A task is a branch of work discussed in one room and executed by one contact.",
+            )}
+          />
+        ) : (
+          registry.tasks.map((task) => {
+            const roomName =
+              registry.rooms.find((candidate) => candidate.id === task.roomId)?.name ?? task.roomId;
+            const agentName = registry.agents.find((agent) => agent.key === task.agentKey)?.name;
+            return (
+              <SettingsRow
+                key={task.id}
+                title={task.title}
+                description={
+                  roomName +
+                  (agentName ? " · " + agentName : " · " + gt("Room only")) +
+                  (task.branch ? " · " + task.branch : "")
+                }
+                control={
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={task.status}
+                      onValueChange={(value) =>
+                        save(hqRegistrySetTaskStatus(registry, task.id, value as HqTask["status"]))
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="w-32"
+                        aria-label={gt("Task status") + " " + task.title}
+                      >
+                        <SelectValue>
+                          {(value: HqTask["status"] | null) =>
+                            m(TASK_STATUS_LABELS[value ?? task.status])
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="end" alignItemWithTrigger={false}>
+                        {(Object.keys(TASK_STATUS_LABELS) as HqTask["status"][]).map((status) => (
+                          <SelectItem key={status} value={status}>
+                            {m(TASK_STATUS_LABELS[status])}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost-destructive"
+                      aria-label={gt("Remove") + " " + task.title}
+                      onClick={() => save(hqRegistryRemoveTask(registry, task.id))}
+                    >
+                      {gt("Remove")}
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })
+        )}
+        <SettingsRow
+          title={gt("New task")}
+          description={gt("Title it here, then start it from the room it belongs to.")}
+          control={
+            <div className="flex items-center gap-2">
+              <Input
+                aria-label={gt("Task title")}
+                className="w-44"
+                value={newTaskTitle}
+                placeholder={gt("Task title")}
+                onChange={(event) => setNewTaskTitle(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addTask();
+                }}
+              />
+              <Select
+                value={newTaskRoomId}
+                onValueChange={(value) => setNewTaskRoomId(String(value))}
+              >
+                <SelectTrigger size="sm" className="w-36" aria-label={gt("Task room")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      registry.rooms.find((candidate) => candidate.id === value)?.name ??
+                      m(NO_PARENT)
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {tree.map(({ room, depth }) => (
+                    <SelectItem key={room.id} value={room.id}>
+                      {"· ".repeat(depth) + room.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
+                value={newTaskAgentKey}
+                onValueChange={(value) => setNewTaskAgentKey(String(value))}
+              >
+                <SelectTrigger size="sm" className="w-36" aria-label={gt("Task contact")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      !value
+                        ? m(NO_AGENT)
+                        : (registry.agents.find((agent) => agent.key === value)?.name ??
+                          m(NO_AGENT))
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value={ROOM_ONLY}>{m(NO_AGENT)}</SelectItem>
+                  {registry.agents.map((agent) => (
+                    <SelectItem key={agent.key} value={agent.key}>
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={newTaskTitle.trim().length === 0 || newTaskRoomId.length === 0}
+                onClick={addTask}
+              >
+                {gt("Add")}
+              </Button>
+            </div>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="hq-reset" title={gt("Reset")}>
         <SettingsRow
           title={gt("Use the built-in contacts")}
@@ -186,7 +349,7 @@ export function HqRegistrySettingsPanel() {
               type="button"
               size="xs"
               variant="secondary"
-              onClick={() => save({ agents: [], rooms: [] })}
+              onClick={() => save({ agents: [], rooms: [], tasks: [] })}
             >
               {gt("Reset")}
             </Button>

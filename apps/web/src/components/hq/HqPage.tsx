@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { HqTimelineEntry } from "../../hq/model";
 import {
+  hqTasksForRoom,
   hqDirectAgent,
   hqDirectRoom,
   hqRoomTree,
@@ -14,6 +15,7 @@ import {
   type HqAgent,
   type HqRegistryView,
   type HqRoom,
+  type HqTask,
 } from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
@@ -197,6 +199,36 @@ function HqMemberChip({
   );
 }
 
+function HqTasks({ tasks, onPick }: { tasks: readonly HqTask[]; onPick: (task: HqTask) => void }) {
+  if (tasks.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-wrap gap-1.5" data-hq-tasks>
+      {tasks.map((task) => (
+        <button
+          key={task.id}
+          type="button"
+          data-hq-task={task.id}
+          data-hq-task-status={task.status}
+          className="flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
+          onClick={() => onPick(task)}
+        >
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              task.status === "done"
+                ? "bg-success"
+                : task.status === "in_progress"
+                  ? "bg-primary"
+                  : "bg-muted-foreground/40",
+            )}
+          />
+          {task.title}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function HqConversation({
   room,
   environmentId,
@@ -366,6 +398,8 @@ export function HqPage({ roomId }: { roomId: string }) {
   // that is the native refetch behind "resync", and it leaves the typed draft in place.
   const [resyncEpoch, setResyncEpoch] = useState(0);
   const resync = () => setResyncEpoch((current) => current + 1);
+  const roomTasks = hqTasksForRoom(registry.tasks, room.id);
+  const pickTask = (task: HqTask) => setDraft("【任务】" + task.title + "\n");
   const selectRoom = (next: HqRoom) => {
     void navigate({ to: "/hq/$roomId", params: { roomId: next.id } });
   };
@@ -432,6 +466,7 @@ export function HqPage({ roomId }: { roomId: string }) {
               <HqMembers onSelect={selectRoom} registry={registry} />
             </div>
           ) : null}
+          <HqTasks tasks={roomTasks} onPick={pickTask} />
         </header>
         <HqConversation
           key={`${room.id}:${resyncEpoch}`}

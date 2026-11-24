@@ -8,8 +8,12 @@ import {
   HQ_ROOMS,
   hqRegistryRemoveAgent,
   hqRegistryRemoveRoom,
+  hqRegistryRemoveTask,
   hqRegistrySetRoomParent,
+  hqRegistrySetTaskStatus,
   hqRegistryToEditable,
+  hqRegistryUpsertTask,
+  hqTasksForRoom,
   hqRegistryUpsertAgent,
   hqRegistryUpsertRoom,
   hqRoomDescendantIds,
@@ -18,6 +22,7 @@ import {
   normalizeHqRoomParents,
   resolveHqRegistry,
   type HqRoom,
+  type HqTask,
 } from "./registry";
 import {
   friendlyHqFailure,
@@ -47,7 +52,7 @@ describe("HQ registry", () => {
   });
 
   it("falls back to the built-in registry when host settings hold no saved one", () => {
-    for (const saved of [undefined, null, { agents: [], rooms: [] }]) {
+    for (const saved of [undefined, null, { agents: [], rooms: [], tasks: [] }]) {
       const resolved = resolveHqRegistry(saved);
       expect(resolved.rooms.map((room) => room.id)).toEqual(HQ_ROOMS.map((room) => room.id));
       expect(resolved.agents.map((agent) => agent.key)).toEqual(HQ_AGENTS.map((a) => a.key));
@@ -77,6 +82,7 @@ describe("HQ registry", () => {
           agentKey: "builder",
         },
       ],
+      tasks: [],
     });
     expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
     expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
@@ -86,6 +92,7 @@ describe("HQ registry", () => {
     const resolved = resolveHqRegistry({
       agents: [],
       rooms: [{ ...HQ_GROUP_ROOM, id: "gone", kind: "direct", agentKey: "missing" }],
+      tasks: [],
     });
     expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
     expect(resolved.rooms.length).toBeGreaterThan(0);
@@ -207,9 +214,9 @@ describe("HQ registry editing", () => {
     expect(next.rooms.map((room) => room.id)).not.toContain(start.rooms[1]!.id);
     expect(next.rooms.length).toBe(start.rooms.length - 1);
 
-    expect(resolveHqRegistry({ agents: [], rooms: [] }).rooms.map((room) => room.id)).toEqual(
-      HQ_ROOMS.map((room) => room.id),
-    );
+    expect(
+      resolveHqRegistry({ agents: [], rooms: [], tasks: [] }).rooms.map((room) => room.id),
+    ).toEqual(HQ_ROOMS.map((room) => room.id));
   });
 });
 
@@ -260,6 +267,7 @@ describe("HQ room tree", () => {
     const registry = {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
+      tasks: [],
     };
     expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
     expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
@@ -271,6 +279,7 @@ describe("HQ room tree", () => {
     const registry = {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
+      tasks: [],
     };
     const nested = hqRegistrySetRoomParent(registry, "second", "root");
     expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
@@ -288,8 +297,82 @@ describe("HQ room tree", () => {
       parentRoomId: parentId,
     });
     const next = hqRegistryRemoveRoom(withChild, parentId);
-    const resolved = resolveHqRegistry({ agents: [...next.agents], rooms: [...next.rooms] });
+    const resolved = resolveHqRegistry({
+      agents: [...next.agents],
+      rooms: [...next.rooms],
+      tasks: [],
+    });
     const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
     expect(child?.depth).toBe(0);
+  });
+});
+
+describe("HQ task branches", () => {
+  const task = (
+    id: string,
+    roomId: string,
+    status: HqTask["status"],
+    agentKey?: string,
+  ): HqTask => ({
+    id,
+    title: "task " + id,
+    roomId,
+    status,
+    ...(agentKey ? { agentKey } : {}),
+  });
+
+  it("lists a room's tasks with unfinished work first", () => {
+    const tasks = [
+      task("done", "group", "done"),
+      task("open", "group", "open"),
+      task("running", "group", "in_progress"),
+      task("other-room", "codex", "open"),
+    ];
+    expect(hqTasksForRoom(tasks, "group").map((entry) => entry.id)).toEqual([
+      "running",
+      "open",
+      "done",
+    ]);
+  });
+
+  it("adds and updates a task by id", () => {
+    const registry = hqRegistryToEditable(null);
+    const first = hqRegistryUpsertTask(registry, task("t1", "group", "open"));
+    expect(first.tasks.map((entry) => entry.id)).toEqual(["t1"]);
+    const renamed = hqRegistryUpsertTask(first, {
+      ...task("t1", "group", "open"),
+      title: "renamed",
+    });
+    expect(renamed.tasks).toHaveLength(1);
+    expect(renamed.tasks[0]!.title).toBe("renamed");
+  });
+
+  it("changes only the requested task's status", () => {
+    const registry = hqRegistryUpsertTask(
+      hqRegistryUpsertTask(hqRegistryToEditable(null), task("t1", "group", "open")),
+      task("t2", "group", "open"),
+    );
+    const next = hqRegistrySetTaskStatus(registry, "t1", "done");
+    expect(next.tasks.map((entry) => entry.status)).toEqual(["done", "open"]);
+  });
+
+  it("drops a contact's tasks ownership and a removed room's tasks", () => {
+    const registry = hqRegistryUpsertTask(
+      hqRegistryToEditable(null),
+      task("t1", "group", "open", "dsh"),
+    );
+    const withoutAgent = hqRegistryRemoveAgent(registry, "dsh");
+    expect(withoutAgent.tasks[0]!.agentKey).toBeUndefined();
+    expect(hqRegistryRemoveRoom(registry, "group").tasks).toHaveLength(0);
+    expect(hqRegistryRemoveTask(registry, "t1").tasks).toHaveLength(0);
+  });
+
+  it("does not surface tasks whose room disappeared", () => {
+    const saved = {
+      agents: [...HQ_AGENTS],
+      rooms: [...HQ_ROOMS],
+      tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
+    };
+    expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
   });
 });

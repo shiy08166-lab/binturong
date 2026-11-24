@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
@@ -38,10 +39,30 @@ export const HqRoomSetting = Schema.Union([
 ]);
 export type HqRoomSetting = typeof HqRoomSetting.Type;
 
+/**
+ * A task is a branch of work owned by one identity inside one room: the room stays the
+ * place where it is discussed, the branch is where it is executed.
+ */
+export const HqTaskStatus = Schema.Literals(["open", "in_progress", "done"]);
+export type HqTaskStatus = typeof HqTaskStatus.Type;
+
+export const HqTaskSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  roomId: TrimmedNonEmptyString,
+  /** Omitted means the room itself owns the task, e.g. a group task. */
+  agentKey: Schema.optionalKey(TrimmedNonEmptyString),
+  status: HqTaskStatus,
+  /** Execution branch or worktree path, free-form so HQ never guesses git state. */
+  branch: Schema.optionalKey(TrimmedString),
+});
+export type HqTaskSetting = typeof HqTaskSetting.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
+  tasks: Schema.Array(HqTaskSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type HqRegistry = typeof HqRegistry.Type;
 
-export const EMPTY_HQ_REGISTRY: HqRegistry = { agents: [], rooms: [] };
+export const EMPTY_HQ_REGISTRY: HqRegistry = { agents: [], rooms: [], tasks: [] };
