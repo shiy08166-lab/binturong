@@ -1,5 +1,8 @@
 import {
   ThreadId,
+  type HqAgentAdmission,
+  type HqAgentCapabilities,
+  type HqAgentTransport,
   type HqRegistry,
   type HqRoomSetting,
   type HqTaskSetting,
@@ -12,6 +15,9 @@ export interface HqAgent {
   readonly seatThreadId: ThreadId;
   readonly model: string;
   readonly color: string;
+  readonly transport?: HqAgentTransport;
+  readonly capabilities?: HqAgentCapabilities;
+  readonly admission?: HqAgentAdmission;
 }
 
 export type HqRoom = HqRoomSetting;
@@ -207,6 +213,62 @@ export function hqRegistrySetRoomParent(
       if (parentRoomId === null) return withoutParent(room);
       return { ...room, parentRoomId };
     }),
+  };
+}
+
+/** The effective transport of a contact: native seats are the built-in default. */
+export function hqAgentTransport(agent: HqAgent): HqAgentTransport {
+  return agent.transport ?? "mcp-seat";
+}
+
+export function hqAgentAdmission(agent: HqAgent): HqAgentAdmission {
+  return agent.admission ?? "admitted";
+}
+
+/** What a contact can actually do, with the conservative default of a plain seat thread. */
+export function hqAgentCapabilities(agent: HqAgent): HqAgentCapabilities {
+  return (
+    agent.capabilities ?? {
+      nativeSession: true,
+      resume: true,
+      importSession: true,
+      streaming: true,
+      approvals: true,
+    }
+  );
+}
+
+/** A contact is usable in this build only when it is admitted and points at a real thread. */
+export function hqAgentUsable(agent: HqAgent): boolean {
+  return hqAgentAdmission(agent) === "admitted" && agent.seatThreadId.trim().length > 0;
+}
+
+/** Adding a contact also adds it to every group room, so the new seat is reachable at once. */
+export function hqRegistryAddAgent(
+  registry: HqRegistry,
+  agent: HqAgent & { readonly seatThreadId: ThreadId },
+): HqRegistry {
+  if (registry.agents.some((current) => current.key === agent.key)) return registry;
+  const groups = registry.rooms.map((room) =>
+    room.kind === "group" && !room.memberKeys.includes(agent.key)
+      ? { ...room, memberKeys: [...room.memberKeys, agent.key] }
+      : room,
+  );
+  // A new contact also gets its own room, so the group chip and the 1:1 entry both exist.
+  const hasDirect = registry.rooms.some(
+    (room) => room.kind === "direct" && room.agentKey === agent.key,
+  );
+  const direct: HqRoom = {
+    id: agent.key,
+    kind: "direct",
+    name: agent.name,
+    threadId: agent.seatThreadId,
+    agentKey: agent.key,
+  };
+  return {
+    ...registry,
+    agents: [...registry.agents, agent],
+    rooms: hasDirect ? groups : [...groups, direct],
   };
 }
 

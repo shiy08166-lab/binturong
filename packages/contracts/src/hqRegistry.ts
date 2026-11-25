@@ -4,9 +4,25 @@ import * as Schema from "effect/Schema";
 import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts";
 
 /**
- * HQ owns identity and organization only: messages stay in the native thread the
- * `threadId` points at, so a seat can outlive any single provider process.
+ * How HQ reaches one identity. A seat is a native thread today; the other transports are
+ * declared now so one contact model covers any agent that can talk to HQ later.
  */
+export const HqAgentTransport = Schema.Literals(["mcp-seat", "acp", "cli-bridge", "http"]);
+export type HqAgentTransport = typeof HqAgentTransport.Type;
+
+export const HqAgentCapabilities = Schema.Struct({
+  nativeSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  resume: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  importSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  streaming: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  approvals: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type HqAgentCapabilities = typeof HqAgentCapabilities.Type;
+
+/** Only an admitted contact may post into a room; pending ones stay listed but silent. */
+export const HqAgentAdmission = Schema.Literals(["admitted", "pending"]);
+export type HqAgentAdmission = typeof HqAgentAdmission.Type;
+
 export const HqAgentSetting = Schema.Struct({
   key: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -14,6 +30,10 @@ export const HqAgentSetting = Schema.Struct({
   seatThreadId: ThreadId,
   model: TrimmedString,
   color: TrimmedString,
+  /** Omitted means the built-in default, which is a native T3 seat. */
+  transport: Schema.optionalKey(HqAgentTransport),
+  capabilities: Schema.optionalKey(HqAgentCapabilities),
+  admission: Schema.optionalKey(HqAgentAdmission),
 });
 export type HqAgentSetting = typeof HqAgentSetting.Type;
 

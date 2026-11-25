@@ -1,9 +1,13 @@
+import { ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { useState } from "react";
 import { useGT } from "gt-react";
 
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import {
+  hqAgentCapabilities,
+  hqAgentTransport,
+  hqRegistryAddAgent,
   hqRegistryRemoveAgent,
   hqRegistryRemoveTask,
   hqRegistrySetTaskStatus,
@@ -16,7 +20,7 @@ import {
   hqRoomParentOptions,
   hqRoomTree,
 } from "../../hq/registry";
-import type { HqTask } from "../../hq/registry";
+import type { HqAgent, HqTask } from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -78,6 +82,29 @@ export function HqRegistrySettingsPanel() {
   const updateSettings = useUpdatePrimarySettings();
   const registry = hqRegistryToEditable(saved);
   const tree = hqRoomTree(registry.rooms);
+  const [newAgentKey, setNewAgentKey] = useState("");
+  const [newAgentName, setNewAgentName] = useState("");
+  const [newAgentThread, setNewAgentThread] = useState("");
+  const addAgent = () => {
+    const key = newAgentKey.trim();
+    const name = newAgentName.trim();
+    const thread = newAgentThread.trim();
+    if (key.length === 0 || name.length === 0 || thread.length === 0) return;
+    const agent: HqAgent = {
+      key,
+      name,
+      shortName: name.slice(0, 1).toUpperCase(),
+      seatThreadId: ThreadId.make(thread),
+      model: "",
+      color: "#4a7ba7",
+      transport: "mcp-seat",
+      admission: "admitted",
+    };
+    save(hqRegistryAddAgent(registry, agent));
+    setNewAgentKey("");
+    setNewAgentName("");
+    setNewAgentThread("");
+  };
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskRoomId, setNewTaskRoomId] = useState(registry.rooms[0]?.id ?? "");
   const [newTaskAgentKey, setNewTaskAgentKey] = useState(ROOM_ONLY);
@@ -113,7 +140,13 @@ export function HqRegistrySettingsPanel() {
             <SettingsRow
               key={agent.key}
               title={agent.name}
-              description={agent.model}
+              description={
+                (agent.model || gt("No model set")) +
+                " · " +
+                hqAgentTransport(agent) +
+                " · " +
+                (hqAgentCapabilities(agent).approvals ? gt("Approvals") : gt("No approvals"))
+              }
               control={
                 <div className="flex items-center gap-2">
                   <NameField
@@ -135,6 +168,50 @@ export function HqRegistrySettingsPanel() {
             />
           ))
         )}
+        <SettingsRow
+          title={gt("Add contact")}
+          description={gt(
+            "Point HQ at any agent that exposes a native thread; it joins every group room.",
+          )}
+          control={
+            <div className="flex items-center gap-2">
+              <Input
+                aria-label={gt("Contact key")}
+                className="w-24"
+                placeholder={gt("Key")}
+                value={newAgentKey}
+                onChange={(event) => setNewAgentKey(event.target.value)}
+              />
+              <Input
+                aria-label={gt("Contact display name")}
+                className="w-32"
+                placeholder={gt("Name")}
+                value={newAgentName}
+                onChange={(event) => setNewAgentName(event.target.value)}
+              />
+              <Input
+                aria-label={gt("Contact thread id")}
+                className="w-56"
+                placeholder={gt("Native thread id")}
+                value={newAgentThread}
+                onChange={(event) => setNewAgentThread(event.target.value)}
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={
+                  newAgentKey.trim().length === 0 ||
+                  newAgentName.trim().length === 0 ||
+                  newAgentThread.trim().length === 0
+                }
+                onClick={addAgent}
+              >
+                {gt("Add")}
+              </Button>
+            </div>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="hq-rooms" title={gt("Rooms")}>

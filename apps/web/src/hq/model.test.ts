@@ -1,4 +1,4 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +6,11 @@ import {
   HQ_AGENTS,
   HQ_GROUP_ROOM,
   HQ_ROOMS,
+  hqAgentAdmission,
+  hqAgentCapabilities,
+  hqAgentTransport,
+  hqAgentUsable,
+  hqRegistryAddAgent,
   hqRegistryRemoveAgent,
   hqRegistryRemoveRoom,
   hqRegistryRemoveTask,
@@ -21,6 +26,7 @@ import {
   hqRoomTree,
   normalizeHqRoomParents,
   resolveHqRegistry,
+  type HqAgent,
   type HqRoom,
   type HqTask,
 } from "./registry";
@@ -374,5 +380,41 @@ describe("HQ task branches", () => {
       tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
     };
     expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
+  });
+});
+
+describe("HQ agent seats", () => {
+  it("treats a built-in contact as an admitted native seat with full capabilities", () => {
+    const agent = HQ_AGENTS[0]!;
+    expect(hqAgentTransport(agent)).toBe("mcp-seat");
+    expect(hqAgentAdmission(agent)).toBe("admitted");
+    expect(hqAgentCapabilities(agent).resume).toBe(true);
+    expect(hqAgentUsable(agent)).toBe(true);
+  });
+
+  it("keeps a pending contact listed but not usable", () => {
+    const pending: HqAgent = { ...HQ_AGENTS[0]!, key: "later", admission: "pending" };
+    expect(hqAgentUsable(pending)).toBe(false);
+  });
+
+  it("adds a new contact to every group room and refuses duplicate keys", () => {
+    const registry = hqRegistryToEditable(null);
+    const newcomer: HqAgent = {
+      key: "pi",
+      name: "Pi",
+      shortName: "P",
+      seatThreadId: ThreadId.make("mcp:00000000-0000-4000-8000-000000000001"),
+      model: "local",
+      color: "#123456",
+      transport: "acp",
+    };
+    const next = hqRegistryAddAgent(registry, newcomer);
+    expect(next.agents.map((agent) => agent.key)).toContain("pi");
+    for (const room of next.rooms) {
+      if (room.kind === "group") expect(room.memberKeys).toContain("pi");
+    }
+    const direct = next.rooms.find((room) => room.kind === "direct" && room.agentKey === "pi");
+    expect(direct?.threadId).toBe(newcomer.seatThreadId);
+    expect(hqRegistryAddAgent(next, newcomer)).toBe(next);
   });
 });
