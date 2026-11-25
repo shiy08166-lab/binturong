@@ -78,11 +78,34 @@ export const HqTaskSetting = Schema.Struct({
 });
 export type HqTaskSetting = typeof HqTaskSetting.Type;
 
+/**
+ * One execution instance of an identity: a native session, a worktree branch, or a
+ * delegated worker. Instances of the same contact may talk to each other internally;
+ * that traffic stays out of the room timeline unless an instance is promoted to a member.
+ */
+export const HqContextStatus = Schema.Literals(["idle", "running", "stopped"]);
+export type HqContextStatus = typeof HqContextStatus.Type;
+
+export const HqContextSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  agentKey: TrimmedNonEmptyString,
+  /** Room where this instance is discussed; omitted means private to the contact. */
+  roomId: Schema.optionalKey(TrimmedNonEmptyString),
+  threadId: ThreadId,
+  /** Working directory of the instance, free-form so HQ never probes the filesystem. */
+  workdir: Schema.optionalKey(TrimmedString),
+  /** Execution branch of the instance, free-form like a task branch. */
+  branch: Schema.optionalKey(TrimmedString),
+  status: HqContextStatus,
+});
+export type HqContextSetting = typeof HqContextSetting.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
   tasks: Schema.Array(HqTaskSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  contexts: Schema.Array(HqContextSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type HqRegistry = typeof HqRegistry.Type;
 
-export const EMPTY_HQ_REGISTRY: HqRegistry = { agents: [], rooms: [], tasks: [] };
+export const EMPTY_HQ_REGISTRY: HqRegistry = { agents: [], rooms: [], tasks: [], contexts: [] };

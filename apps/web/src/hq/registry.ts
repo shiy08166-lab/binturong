@@ -3,6 +3,7 @@ import {
   type HqAgentAdmission,
   type HqAgentCapabilities,
   type HqAgentTransport,
+  type HqContextStatus,
   type HqRegistry,
   type HqRoomSetting,
   type HqTaskSetting,
@@ -22,11 +23,13 @@ export interface HqAgent {
 
 export type HqRoom = HqRoomSetting;
 export type HqTask = HqTaskSetting;
+export type HqContext = HqRegistry["contexts"][number];
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
   readonly rooms: readonly HqRoom[];
   readonly tasks: readonly HqTask[];
+  readonly contexts: readonly HqContext[];
 }
 
 /**
@@ -87,7 +90,7 @@ export const HQ_ROOMS: readonly HqRoom[] = [
   })),
 ];
 
-const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS, tasks: [] };
+const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS, tasks: [], contexts: [] };
 
 /**
  * A saved registry may name a contact that no longer exists (or was never written),
@@ -112,7 +115,13 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
   const roomIds = new Set(normalizedRooms.map((room) => room.id));
   // A task whose room is gone has nowhere to be discussed, so it is not part of the view.
   const tasks = (saved?.tasks ?? []).filter((task) => roomIds.has(task.roomId));
-  return { agents: resolvedAgents, rooms: normalizedRooms, tasks };
+  // An instance of a deleted contact (or room) has no owner to show it under.
+  const contexts = (saved?.contexts ?? []).filter(
+    (context) =>
+      agentKeys.has(context.agentKey) &&
+      (context.roomId === undefined || roomIds.has(context.roomId)),
+  );
+  return { agents: resolvedAgents, rooms: normalizedRooms, tasks, contexts };
 }
 
 export interface HqRoomNode {
@@ -306,6 +315,7 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     agents: view.agents.map((agent) => ({ ...agent })),
     rooms: view.rooms.map((room) => ({ ...room })),
     tasks: view.tasks.map((task) => ({ ...task })),
+    contexts: view.contexts.map((context) => ({ ...context })),
   };
 }
 
@@ -322,7 +332,7 @@ export function hqRegistryUpsertAgent(
   };
 }
 
-/** Removing a contact also drops its direct room and its membership in every group. */
+/** Removing a contact also drops its direct room, group memberships, and its instances. */
 export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegistry {
   return {
     ...registry,
@@ -339,6 +349,7 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
       const { agentKey: _dropped, ...rest } = task;
       return rest as HqTask;
     }),
+    contexts: registry.contexts.filter((context) => context.agentKey !== key),
   };
 }
 
@@ -355,12 +366,17 @@ export function hqRegistryUpsertRoom(
   };
 }
 
-/** Removing a room also removes the tasks discussed in it. */
+/** Removing a room also removes the tasks discussed in it and detaches instances from it. */
 export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegistry {
   return {
     ...registry,
     rooms: registry.rooms.filter((room) => room.id !== id),
     tasks: registry.tasks.filter((task) => task.roomId !== id),
+    contexts: registry.contexts.map((context) => {
+      if (context.roomId !== id) return context;
+      const { roomId: _dropped, ...rest } = context;
+      return rest as HqContext;
+    }),
   };
 }
 
@@ -386,5 +402,43 @@ export function hqRegistrySetTaskStatus(
   return {
     ...registry,
     tasks: registry.tasks.map((task) => (task.id === id ? { ...task, status } : task)),
+  };
+}
+
+/** Instances of one identity, running work first so idle and stopped ones sink down. */
+export function hqContextsForAgent(
+  contexts: readonly HqContext[],
+  agentKey: string,
+): readonly HqContext[] {
+  const rank: Readonly<Record<HqContext["status"], number>> = { running: 0, idle: 1, stopped: 2 };
+  return contexts
+    .filter((context) => context.agentKey === agentKey)
+    .sort((left, right) => rank[left.status] - rank[right.status]);
+}
+
+export function hqRegistryUpsertContext(registry: HqRegistry, context: HqContext): HqRegistry {
+  const exists = registry.contexts.some((current) => current.id === context.id);
+  return {
+    ...registry,
+    contexts: exists
+      ? registry.contexts.map((current) => (current.id === context.id ? context : current))
+      : [...registry.contexts, context],
+  };
+}
+
+export function hqRegistryRemoveContext(registry: HqRegistry, id: string): HqRegistry {
+  return { ...registry, contexts: registry.contexts.filter((context) => context.id !== id) };
+}
+
+export function hqRegistrySetContextStatus(
+  registry: HqRegistry,
+  id: string,
+  status: HqContextStatus,
+): HqRegistry {
+  return {
+    ...registry,
+    contexts: registry.contexts.map((context) =>
+      context.id === id ? { ...context, status } : context,
+    ),
   };
 }

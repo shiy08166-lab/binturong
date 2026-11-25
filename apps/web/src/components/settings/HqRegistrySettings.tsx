@@ -9,8 +9,11 @@ import {
   hqAgentTransport,
   hqRegistryAddAgent,
   hqRegistryRemoveAgent,
+  hqRegistryRemoveContext,
   hqRegistryRemoveTask,
+  hqRegistrySetContextStatus,
   hqRegistrySetTaskStatus,
+  hqRegistryUpsertContext,
   hqRegistryUpsertTask,
   hqRegistryRemoveRoom,
   hqRegistrySetRoomParent,
@@ -20,7 +23,7 @@ import {
   hqRoomParentOptions,
   hqRoomTree,
 } from "../../hq/registry";
-import type { HqAgent, HqTask } from "../../hq/registry";
+import type { HqAgent, HqContext, HqTask } from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -36,6 +39,11 @@ const TASK_STATUS_LABELS: Readonly<Record<HqTask["status"], string>> = {
   open: msg("Open"),
   in_progress: msg("In progress"),
   done: msg("Done"),
+};
+const CONTEXT_STATUS_LABELS: Readonly<Record<HqContext["status"], string>> = {
+  idle: msg("Idle"),
+  running: msg("Running"),
+  stopped: msg("Stopped"),
 };
 
 function NameField({
@@ -120,6 +128,32 @@ export function HqRegistrySettingsPanel() {
     };
     save(hqRegistryUpsertTask(registry, task));
     setNewTaskTitle("");
+  };
+  const [newContextAgentKey, setNewContextAgentKey] = useState(registry.agents[0]?.key ?? "");
+  const [newContextName, setNewContextName] = useState("");
+  const [newContextThread, setNewContextThread] = useState("");
+  const [newContextWorkdir, setNewContextWorkdir] = useState("");
+  const [newContextBranch, setNewContextBranch] = useState("");
+  const addContext = () => {
+    const name = newContextName.trim();
+    const thread = newContextThread.trim();
+    if (name.length === 0 || thread.length === 0 || newContextAgentKey.length === 0) return;
+    const workdir = newContextWorkdir.trim();
+    const branch = newContextBranch.trim();
+    // The instance name is its id (spec §5): human-readable, unique per registry.
+    const context: HqContext = {
+      id: name,
+      agentKey: newContextAgentKey,
+      threadId: ThreadId.make(thread),
+      status: "idle",
+      ...(workdir.length > 0 ? { workdir } : {}),
+      ...(branch.length > 0 ? { branch } : {}),
+    };
+    save(hqRegistryUpsertContext(registry, context));
+    setNewContextName("");
+    setNewContextThread("");
+    setNewContextWorkdir("");
+    setNewContextBranch("");
   };
   const save = (next: ReturnType<typeof hqRegistryToEditable>) => {
     updateSettings({ hqRegistry: next });
@@ -415,6 +449,159 @@ export function HqRegistrySettingsPanel() {
           }
         />
       </SettingsSection>
+      <SettingsSection id="hq-instances" title={gt("Instances")}>
+        {registry.contexts.length === 0 ? (
+          <SettingsRow
+            title={gt("No instances")}
+            description={gt(
+              "An instance is one running session of a contact, e.g. a second worktree. Internal traffic stays out of rooms.",
+            )}
+          />
+        ) : (
+          registry.contexts.map((context) => {
+            const agentName =
+              registry.agents.find((agent) => agent.key === context.agentKey)?.name ??
+              context.agentKey;
+            return (
+              <SettingsRow
+                key={context.id}
+                title={context.id}
+                description={
+                  agentName +
+                  (context.workdir ? " · " + context.workdir : "") +
+                  (context.branch ? " · " + context.branch : "")
+                }
+                control={
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={context.status}
+                      onValueChange={(value) =>
+                        save(
+                          hqRegistrySetContextStatus(
+                            registry,
+                            context.id,
+                            value as HqContext["status"],
+                          ),
+                        )
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="w-32"
+                        aria-label={gt("Instance status") + " " + context.id}
+                      >
+                        <SelectValue>
+                          {(value: HqContext["status"] | null) =>
+                            m(CONTEXT_STATUS_LABELS[value ?? context.status])
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="end" alignItemWithTrigger={false}>
+                        {(Object.keys(CONTEXT_STATUS_LABELS) as HqContext["status"][]).map(
+                          (status) => (
+                            <SelectItem key={status} value={status}>
+                              {m(CONTEXT_STATUS_LABELS[status])}
+                            </SelectItem>
+                          ),
+                        )}
+                      </SelectPopup>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost-destructive"
+                      aria-label={gt("Remove") + " " + context.id}
+                      onClick={() => save(hqRegistryRemoveContext(registry, context.id))}
+                    >
+                      {gt("Remove")}
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })
+        )}
+        <SettingsRow
+          title={gt("New instance")}
+          description={gt("Point one running session of a contact into HQ.")}
+          control={
+            <div className="flex items-center gap-2">
+              <Select
+                value={newContextAgentKey}
+                onValueChange={(value) => setNewContextAgentKey(String(value))}
+              >
+                <SelectTrigger size="sm" className="w-36" aria-label={gt("Instance contact")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      registry.agents.find((agent) => agent.key === value)?.name ?? m(NO_AGENT)
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {registry.agents.map((agent) => (
+                    <SelectItem key={agent.key} value={agent.key}>
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Input
+                aria-label={gt("Instance name")}
+                className="w-36"
+                value={newContextName}
+                placeholder={gt("Instance name")}
+                onChange={(event) => setNewContextName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addContext();
+                }}
+              />
+              <Input
+                aria-label={gt("Instance thread id")}
+                className="w-44"
+                value={newContextThread}
+                placeholder={gt("Instance thread id")}
+                onChange={(event) => setNewContextThread(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addContext();
+                }}
+              />
+              <Input
+                aria-label={gt("Instance workdir")}
+                className="w-36"
+                value={newContextWorkdir}
+                placeholder={gt("Instance workdir")}
+                onChange={(event) => setNewContextWorkdir(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addContext();
+                }}
+              />
+              <Input
+                aria-label={gt("Instance branch")}
+                className="w-32"
+                value={newContextBranch}
+                placeholder={gt("Instance branch")}
+                onChange={(event) => setNewContextBranch(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addContext();
+                }}
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={
+                  newContextName.trim().length === 0 ||
+                  newContextThread.trim().length === 0 ||
+                  newContextAgentKey.length === 0
+                }
+                onClick={addContext}
+              >
+                {gt("Add")}
+              </Button>
+            </div>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="hq-reset" title={gt("Reset")}>
         <SettingsRow
           title={gt("Use the built-in contacts")}
@@ -426,7 +613,7 @@ export function HqRegistrySettingsPanel() {
               type="button"
               size="xs"
               variant="secondary"
-              onClick={() => save({ agents: [], rooms: [], tasks: [] })}
+              onClick={() => save({ agents: [], rooms: [], tasks: [], contexts: [] })}
             >
               {gt("Reset")}
             </Button>

@@ -10,13 +10,17 @@ import {
   hqAgentCapabilities,
   hqAgentTransport,
   hqAgentUsable,
+  hqContextsForAgent,
   hqRegistryAddAgent,
   hqRegistryRemoveAgent,
+  hqRegistryRemoveContext,
   hqRegistryRemoveRoom,
   hqRegistryRemoveTask,
+  hqRegistrySetContextStatus,
   hqRegistrySetRoomParent,
   hqRegistrySetTaskStatus,
   hqRegistryToEditable,
+  hqRegistryUpsertContext,
   hqRegistryUpsertTask,
   hqTasksForRoom,
   hqRegistryUpsertAgent,
@@ -27,6 +31,7 @@ import {
   normalizeHqRoomParents,
   resolveHqRegistry,
   type HqAgent,
+  type HqContext,
   type HqRoom,
   type HqTask,
 } from "./registry";
@@ -58,7 +63,7 @@ describe("HQ registry", () => {
   });
 
   it("falls back to the built-in registry when host settings hold no saved one", () => {
-    for (const saved of [undefined, null, { agents: [], rooms: [], tasks: [] }]) {
+    for (const saved of [undefined, null, { agents: [], rooms: [], tasks: [], contexts: [] }]) {
       const resolved = resolveHqRegistry(saved);
       expect(resolved.rooms.map((room) => room.id)).toEqual(HQ_ROOMS.map((room) => room.id));
       expect(resolved.agents.map((agent) => agent.key)).toEqual(HQ_AGENTS.map((a) => a.key));
@@ -89,6 +94,7 @@ describe("HQ registry", () => {
         },
       ],
       tasks: [],
+      contexts: [],
     });
     expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
     expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
@@ -99,6 +105,7 @@ describe("HQ registry", () => {
       agents: [],
       rooms: [{ ...HQ_GROUP_ROOM, id: "gone", kind: "direct", agentKey: "missing" }],
       tasks: [],
+      contexts: [],
     });
     expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
     expect(resolved.rooms.length).toBeGreaterThan(0);
@@ -221,7 +228,9 @@ describe("HQ registry editing", () => {
     expect(next.rooms.length).toBe(start.rooms.length - 1);
 
     expect(
-      resolveHqRegistry({ agents: [], rooms: [], tasks: [] }).rooms.map((room) => room.id),
+      resolveHqRegistry({ agents: [], rooms: [], tasks: [], contexts: [] }).rooms.map(
+        (room) => room.id,
+      ),
     ).toEqual(HQ_ROOMS.map((room) => room.id));
   });
 });
@@ -274,6 +283,7 @@ describe("HQ room tree", () => {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
       tasks: [],
+      contexts: [],
     };
     expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
     expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
@@ -286,6 +296,7 @@ describe("HQ room tree", () => {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
       tasks: [],
+      contexts: [],
     };
     const nested = hqRegistrySetRoomParent(registry, "second", "root");
     expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
@@ -307,6 +318,7 @@ describe("HQ room tree", () => {
       agents: [...next.agents],
       rooms: [...next.rooms],
       tasks: [],
+      contexts: [],
     });
     const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
     expect(child?.depth).toBe(0);
@@ -378,6 +390,7 @@ describe("HQ task branches", () => {
       agents: [...HQ_AGENTS],
       rooms: [...HQ_ROOMS],
       tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
+      contexts: [],
     };
     expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
   });
@@ -416,5 +429,76 @@ describe("HQ agent seats", () => {
     const direct = next.rooms.find((room) => room.kind === "direct" && room.agentKey === "pi");
     expect(direct?.threadId).toBe(newcomer.seatThreadId);
     expect(hqRegistryAddAgent(next, newcomer)).toBe(next);
+  });
+});
+
+describe("HQ instances", () => {
+  const registry = hqRegistryToEditable(null);
+  const context = (id: string, agentKey: string, status: HqContext["status"]): HqContext => ({
+    id,
+    agentKey,
+    threadId: ThreadId.make("mcp:00000000-0000-4000-8000-000000000002"),
+    status,
+  });
+
+  it("orders an agent's instances with running work first", () => {
+    const next = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(
+        hqRegistryUpsertContext(registry, context("done-one", "dsh", "stopped")),
+        context("busy", "dsh", "running"),
+      ),
+      context("nap", "dsh", "idle"),
+    );
+    expect(hqContextsForAgent(next.contexts, "dsh").map((entry) => entry.id)).toEqual([
+      "busy",
+      "nap",
+      "done-one",
+    ]);
+    expect(hqContextsForAgent(next.contexts, "claude")).toHaveLength(0);
+  });
+
+  it("upserts by instance name and updates status only for that instance", () => {
+    const withBoth = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(registry, context("a", "dsh", "idle")),
+      context("b", "claude", "idle"),
+    );
+    expect(hqRegistryUpsertContext(withBoth, context("a", "dsh", "running")).contexts).toEqual([
+      context("a", "dsh", "running"),
+      context("b", "claude", "idle"),
+    ]);
+    expect(hqRegistrySetContextStatus(withBoth, "b", "stopped").contexts).toEqual([
+      context("a", "dsh", "idle"),
+      context("b", "claude", "stopped"),
+    ]);
+  });
+
+  it("drops instances with their contact and detaches them when their room is deleted", () => {
+    const withInstance = hqRegistryUpsertContext(
+      hqRegistryToEditable({
+        agents: [...registry.agents],
+        rooms: [...registry.rooms],
+        tasks: [],
+        contexts: [],
+      }),
+      { ...context("wip", "dsh", "running"), roomId: "group" },
+    );
+    expect(hqRegistryRemoveContext(withInstance, "wip").contexts).toHaveLength(0);
+    expect(hqRegistryRemoveAgent(withInstance, "dsh").contexts).toHaveLength(0);
+    const detached = hqRegistryRemoveRoom(withInstance, "group");
+    expect(detached.contexts[0]?.roomId).toBeUndefined();
+  });
+
+  it("hides instances whose contact or room no longer exists", () => {
+    const saved = {
+      agents: registry.agents,
+      rooms: registry.rooms,
+      tasks: [],
+      contexts: [
+        context("fine", "dsh", "idle"),
+        context("orphan", "ghost", "idle"),
+        { ...context("ghost-room", "dsh", "idle"), roomId: "deleted" },
+      ],
+    };
+    expect(resolveHqRegistry(saved).contexts.map((entry) => entry.id)).toEqual(["fine"]);
   });
 });
