@@ -24,12 +24,14 @@ export interface HqAgent {
 export type HqRoom = HqRoomSetting;
 export type HqTask = HqTaskSetting;
 export type HqContext = HqRegistry["contexts"][number];
+export type HqInternalMessage = HqRegistry["internalMessages"][number];
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
   readonly rooms: readonly HqRoom[];
   readonly tasks: readonly HqTask[];
   readonly contexts: readonly HqContext[];
+  readonly internalMessages: readonly HqInternalMessage[];
 }
 
 /**
@@ -90,7 +92,13 @@ export const HQ_ROOMS: readonly HqRoom[] = [
   })),
 ];
 
-const BUILT_IN: HqRegistryView = { agents: HQ_AGENTS, rooms: HQ_ROOMS, tasks: [], contexts: [] };
+const BUILT_IN: HqRegistryView = {
+  agents: HQ_AGENTS,
+  rooms: HQ_ROOMS,
+  tasks: [],
+  contexts: [],
+  internalMessages: [],
+};
 
 /**
  * A saved registry may name a contact that no longer exists (or was never written),
@@ -121,7 +129,15 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
       agentKeys.has(context.agentKey) &&
       (context.roomId === undefined || roomIds.has(context.roomId)),
   );
-  return { agents: resolvedAgents, rooms: normalizedRooms, tasks, contexts };
+  // Internal traffic without both endpoints, or without its identity, is orphaned noise.
+  const contextIds = new Set(contexts.map((context) => context.id));
+  const internalMessages = (saved?.internalMessages ?? []).filter(
+    (message) =>
+      agentKeys.has(message.agentKey) &&
+      contextIds.has(message.fromContextId) &&
+      (message.toContextId === undefined || contextIds.has(message.toContextId)),
+  );
+  return { agents: resolvedAgents, rooms: normalizedRooms, tasks, contexts, internalMessages };
 }
 
 export interface HqRoomNode {
@@ -316,6 +332,7 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     rooms: view.rooms.map((room) => ({ ...room })),
     tasks: view.tasks.map((task) => ({ ...task })),
     contexts: view.contexts.map((context) => ({ ...context })),
+    internalMessages: view.internalMessages.map((message) => ({ ...message })),
   };
 }
 
@@ -350,6 +367,8 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
       return rest as HqTask;
     }),
     contexts: registry.contexts.filter((context) => context.agentKey !== key),
+    // The internal bus belongs to the identity, so removing the identity drains it.
+    internalMessages: registry.internalMessages.filter((message) => message.agentKey !== key),
   };
 }
 
@@ -427,7 +446,14 @@ export function hqRegistryUpsertContext(registry: HqRegistry, context: HqContext
 }
 
 export function hqRegistryRemoveContext(registry: HqRegistry, id: string): HqRegistry {
-  return { ...registry, contexts: registry.contexts.filter((context) => context.id !== id) };
+  return {
+    ...registry,
+    contexts: registry.contexts.filter((context) => context.id !== id),
+    // Traffic to or from a removed instance has no living endpoint left.
+    internalMessages: registry.internalMessages.filter(
+      (message) => message.fromContextId !== id && message.toContextId !== id,
+    ),
+  };
 }
 
 export function hqRegistrySetContextStatus(
@@ -440,5 +466,55 @@ export function hqRegistrySetContextStatus(
     contexts: registry.contexts.map((context) =>
       context.id === id ? { ...context, status } : context,
     ),
+  };
+}
+
+/** Instances of one identity attached to a room, i.e. promoted to be visible there. */
+export function hqContextsForRoom(
+  contexts: readonly HqContext[],
+  roomId: string,
+): readonly HqContext[] {
+  return contexts.filter((context) => context.roomId === roomId);
+}
+
+/**
+ * The identity's internal bus, newest first. Room timelines never read this: an
+ * instance is only seen in a room after being promoted to a member (its roomId set).
+ */
+export function hqInternalMessagesForAgent(
+  messages: readonly HqInternalMessage[],
+  agentKey: string,
+): readonly HqInternalMessage[] {
+  return messages
+    .filter((message) => message.agentKey === agentKey)
+    .sort((left, right) => right.ts - left.ts);
+}
+
+/**
+ * Append one internal message, keeping the bus inside a single identity. Traffic is
+ * dropped (registry unchanged) unless the sender is an instance of the owning identity
+ * and, for a directed message, the recipient is another instance of the same identity.
+ */
+export function hqRegistryAppendInternalMessage(
+  registry: HqRegistry,
+  message: HqInternalMessage,
+): HqRegistry {
+  const from = registry.contexts.find((context) => context.id === message.fromContextId);
+  if (!from || from.agentKey !== message.agentKey) return registry;
+  if (message.toContextId !== undefined) {
+    const to = registry.contexts.find((context) => context.id === message.toContextId);
+    if (!to || to.agentKey !== message.agentKey) return registry;
+  }
+  return { ...registry, internalMessages: [...registry.internalMessages, message] };
+}
+
+/** Forget one identity's whole internal bus (e.g. after a hand-off or drain). */
+export function hqRegistryClearInternalMessages(
+  registry: HqRegistry,
+  agentKey: string,
+): HqRegistry {
+  return {
+    ...registry,
+    internalMessages: registry.internalMessages.filter((message) => message.agentKey !== agentKey),
   };
 }

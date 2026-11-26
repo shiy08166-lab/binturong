@@ -7,7 +7,10 @@ import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSet
 import {
   hqAgentCapabilities,
   hqAgentTransport,
+  hqInternalMessagesForAgent,
   hqRegistryAddAgent,
+  hqRegistryAppendInternalMessage,
+  hqRegistryClearInternalMessages,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveTask,
@@ -23,13 +26,31 @@ import {
   hqRoomParentOptions,
   hqRoomTree,
 } from "../../hq/registry";
-import type { HqAgent, HqContext, HqTask } from "../../hq/registry";
+import type { HqAgent, HqContext, HqInternalMessage, HqTask } from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+
+// Module scope: impure id/timestamp generation stays out of the component
+// render scope (react purity rule).
+const buildInternalMessage = (
+  agentKey: string,
+  fromContextId: string,
+  toContextId: string | undefined,
+  kind: HqInternalMessage["kind"],
+  body: string,
+): HqInternalMessage => ({
+  id: randomUUID(),
+  agentKey,
+  fromContextId,
+  ...(toContextId === undefined ? {} : { toContextId }),
+  kind,
+  body,
+  ts: Date.now(),
+});
 
 const TOP_LEVEL = "";
 const ROOM_ONLY = "";
@@ -45,6 +66,13 @@ const CONTEXT_STATUS_LABELS: Readonly<Record<HqContext["status"], string>> = {
   running: msg("Running"),
   stopped: msg("Stopped"),
 };
+const INTERNAL_KIND_LABELS: Readonly<Record<HqInternalMessage["kind"], string>> = {
+  message: msg("Message"),
+  delegation: msg("Delegation"),
+  result: msg("Result"),
+};
+const BUS_BROADCAST = msg("Broadcast");
+const BUS_NO_FROM = msg("Pick a sender");
 
 function NameField({
   value,
@@ -155,9 +183,36 @@ export function HqRegistrySettingsPanel() {
     setNewContextWorkdir("");
     setNewContextBranch("");
   };
+  const [busFromId, setBusFromId] = useState("");
+  const [busToId, setBusToId] = useState("");
+  const [busKind, setBusKind] = useState<HqInternalMessage["kind"]>("message");
+  const [busBody, setBusBody] = useState("");
+  const busFrom = registry.contexts.find((context) => context.id === busFromId);
+  // Recipients stay inside the sender's identity: the bus never crosses identities.
+  const busTargets = busFrom
+    ? registry.contexts.filter(
+        (context) => context.agentKey === busFrom.agentKey && context.id !== busFrom.id,
+      )
+    : [];
+  const sendInternal = () => {
+    const body = busBody.trim();
+    if (!busFrom || body.length === 0) return;
+    const message = buildInternalMessage(
+      busFrom.agentKey,
+      busFrom.id,
+      busToId.length > 0 ? busToId : undefined,
+      busKind,
+      body,
+    );
+    save(hqRegistryAppendInternalMessage(registry, message));
+    setBusBody("");
+  };
   const save = (next: ReturnType<typeof hqRegistryToEditable>) => {
     updateSettings({ hqRegistry: next });
   };
+  const busFeed = busFrom
+    ? hqInternalMessagesForAgent(registry.internalMessages, busFrom.agentKey)
+    : registry.internalMessages.slice().sort((left, right) => right.ts - left.ts);
 
   return (
     <SettingsPageContainer>
@@ -602,6 +657,137 @@ export function HqRegistrySettingsPanel() {
           }
         />
       </SettingsSection>
+      <SettingsSection id="hq-internal-bus" title={gt("Internal bus")}>
+        {registry.contexts.length === 0 ? (
+          <SettingsRow
+            title={gt("No instances yet")}
+            description={gt(
+              "The internal bus carries instance-to-instance traffic of one contact identity; rooms never see it.",
+            )}
+          />
+        ) : (
+          busFeed.map((entry) => {
+            const from = registry.contexts.find((c) => c.id === entry.fromContextId);
+            const to = entry.toContextId
+              ? registry.contexts.find((c) => c.id === entry.toContextId)
+              : undefined;
+            const agentName =
+              registry.agents.find((agent) => agent.key === entry.agentKey)?.name ?? entry.agentKey;
+            return (
+              <SettingsRow
+                key={entry.id}
+                title={`${from?.id ?? entry.fromContextId} → ${to?.id ?? gt("Broadcast")}`}
+                description={
+                  agentName + " · " + m(INTERNAL_KIND_LABELS[entry.kind]) + " · " + entry.body
+                }
+              />
+            );
+          })
+        )}
+        <SettingsRow
+          title={gt("Send internal")}
+          description={gt(
+            "Message, delegate or report between instances of the same contact identity; cross-identity sends are refused.",
+          )}
+          control={
+            <div className="flex items-center gap-2">
+              <Select
+                value={busFromId}
+                onValueChange={(value) => {
+                  setBusFromId(String(value));
+                  setBusToId("");
+                }}
+              >
+                <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus sender")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_NO_FROM)
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {registry.contexts.map((context) => (
+                    <SelectItem key={context.id} value={context.id}>
+                      {context.id}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select value={busToId} onValueChange={(value) => setBusToId(String(value))}>
+                <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus recipient")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      value === null || value.length === 0
+                        ? m(BUS_BROADCAST)
+                        : (registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_BROADCAST))
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="">{m(BUS_BROADCAST)}</SelectItem>
+                  {busTargets.map((context) => (
+                    <SelectItem key={context.id} value={context.id}>
+                      {context.id}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
+                value={busKind}
+                onValueChange={(value) => setBusKind(value as HqInternalMessage["kind"])}
+              >
+                <SelectTrigger size="sm" className="w-28" aria-label={gt("Bus kind")}>
+                  <SelectValue>
+                    {(value: HqInternalMessage["kind"] | null) =>
+                      m(INTERNAL_KIND_LABELS[value ?? busKind])
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {(Object.keys(INTERNAL_KIND_LABELS) as HqInternalMessage["kind"][]).map(
+                    (kind) => (
+                      <SelectItem key={kind} value={kind}>
+                        {m(INTERNAL_KIND_LABELS[kind])}
+                      </SelectItem>
+                    ),
+                  )}
+                </SelectPopup>
+              </Select>
+              <Input
+                aria-label={gt("Bus body")}
+                className="w-44"
+                value={busBody}
+                placeholder={gt("What to pass along")}
+                onChange={(event) => setBusBody(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") sendInternal();
+                }}
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="secondary"
+                disabled={!busFrom || busBody.trim().length === 0}
+                onClick={sendInternal}
+              >
+                {gt("Send")}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-destructive"
+                disabled={!busFrom}
+                aria-label={gt("Clear internal")}
+                onClick={() => {
+                  if (busFrom) save(hqRegistryClearInternalMessages(registry, busFrom.agentKey));
+                }}
+              >
+                {gt("Clear")}
+              </Button>
+            </div>
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="hq-reset" title={gt("Reset")}>
         <SettingsRow
           title={gt("Use the built-in contacts")}
@@ -613,7 +799,9 @@ export function HqRegistrySettingsPanel() {
               type="button"
               size="xs"
               variant="secondary"
-              onClick={() => save({ agents: [], rooms: [], tasks: [], contexts: [] })}
+              onClick={() =>
+                save({ agents: [], rooms: [], tasks: [], contexts: [], internalMessages: [] })
+              }
             >
               {gt("Reset")}
             </Button>

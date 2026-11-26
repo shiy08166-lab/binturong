@@ -11,7 +11,11 @@ import {
   hqAgentTransport,
   hqAgentUsable,
   hqContextsForAgent,
+  hqContextsForRoom,
+  hqInternalMessagesForAgent,
   hqRegistryAddAgent,
+  hqRegistryAppendInternalMessage,
+  hqRegistryClearInternalMessages,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveRoom,
@@ -32,6 +36,7 @@ import {
   resolveHqRegistry,
   type HqAgent,
   type HqContext,
+  type HqInternalMessage,
   type HqRoom,
   type HqTask,
 } from "./registry";
@@ -63,7 +68,11 @@ describe("HQ registry", () => {
   });
 
   it("falls back to the built-in registry when host settings hold no saved one", () => {
-    for (const saved of [undefined, null, { agents: [], rooms: [], tasks: [], contexts: [] }]) {
+    for (const saved of [
+      undefined,
+      null,
+      { agents: [], rooms: [], tasks: [], contexts: [], internalMessages: [] },
+    ]) {
       const resolved = resolveHqRegistry(saved);
       expect(resolved.rooms.map((room) => room.id)).toEqual(HQ_ROOMS.map((room) => room.id));
       expect(resolved.agents.map((agent) => agent.key)).toEqual(HQ_AGENTS.map((a) => a.key));
@@ -95,6 +104,7 @@ describe("HQ registry", () => {
       ],
       tasks: [],
       contexts: [],
+      internalMessages: [],
     });
     expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
     expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
@@ -106,6 +116,7 @@ describe("HQ registry", () => {
       rooms: [{ ...HQ_GROUP_ROOM, id: "gone", kind: "direct", agentKey: "missing" }],
       tasks: [],
       contexts: [],
+      internalMessages: [],
     });
     expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
     expect(resolved.rooms.length).toBeGreaterThan(0);
@@ -228,9 +239,13 @@ describe("HQ registry editing", () => {
     expect(next.rooms.length).toBe(start.rooms.length - 1);
 
     expect(
-      resolveHqRegistry({ agents: [], rooms: [], tasks: [], contexts: [] }).rooms.map(
-        (room) => room.id,
-      ),
+      resolveHqRegistry({
+        agents: [],
+        rooms: [],
+        tasks: [],
+        contexts: [],
+        internalMessages: [],
+      }).rooms.map((room) => room.id),
     ).toEqual(HQ_ROOMS.map((room) => room.id));
   });
 });
@@ -284,6 +299,7 @@ describe("HQ room tree", () => {
       rooms: [...treeFixture()],
       tasks: [],
       contexts: [],
+      internalMessages: [],
     };
     expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
     expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
@@ -297,6 +313,7 @@ describe("HQ room tree", () => {
       rooms: [...treeFixture()],
       tasks: [],
       contexts: [],
+      internalMessages: [],
     };
     const nested = hqRegistrySetRoomParent(registry, "second", "root");
     expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
@@ -319,6 +336,7 @@ describe("HQ room tree", () => {
       rooms: [...next.rooms],
       tasks: [],
       contexts: [],
+      internalMessages: [],
     });
     const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
     expect(child?.depth).toBe(0);
@@ -391,6 +409,7 @@ describe("HQ task branches", () => {
       rooms: [...HQ_ROOMS],
       tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
       contexts: [],
+      internalMessages: [],
     };
     expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
   });
@@ -479,6 +498,7 @@ describe("HQ instances", () => {
         rooms: [...registry.rooms],
         tasks: [],
         contexts: [],
+        internalMessages: [],
       }),
       { ...context("wip", "dsh", "running"), roomId: "group" },
     );
@@ -498,7 +518,122 @@ describe("HQ instances", () => {
         context("orphan", "ghost", "idle"),
         { ...context("ghost-room", "dsh", "idle"), roomId: "deleted" },
       ],
+      internalMessages: [],
     };
     expect(resolveHqRegistry(saved).contexts.map((entry) => entry.id)).toEqual(["fine"]);
+  });
+});
+
+describe("HQ internal bus", () => {
+  const registry = hqRegistryToEditable(null);
+  const context = (id: string, agentKey: string): HqContext => ({
+    id,
+    agentKey,
+    threadId: ThreadId.make("mcp:00000000-0000-4000-8000-000000000003"),
+    status: "idle",
+  });
+  const internal = (
+    id: string,
+    fromContextId: string,
+    toContextId: string | undefined,
+    kind: HqInternalMessage["kind"],
+    ts: number,
+  ): HqInternalMessage => ({
+    id,
+    agentKey: "dsh",
+    fromContextId,
+    ...(toContextId === undefined ? {} : { toContextId }),
+    kind,
+    body: "internal " + id,
+    ts,
+  });
+
+  it("moves instance traffic inside one identity without touching the room timeline", () => {
+    const seated = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(registry, context("a", "dsh")),
+      context("b", "dsh"),
+    );
+    const roomBefore = toHqTimeline(
+      [message({ id: "m1", createdBy: "user", text: "room chatter" })],
+      HQ_GROUP_ROOM,
+    );
+    const delegated = hqRegistryAppendInternalMessage(
+      seated,
+      internal("i1", "a", undefined, "delegation", 2000),
+    );
+    const answered = hqRegistryAppendInternalMessage(
+      delegated,
+      internal("i2", "b", "a", "result", 3000),
+    );
+    expect(hqInternalMessagesForAgent(answered.internalMessages, "dsh").map((e) => e.id)).toEqual([
+      "i2",
+      "i1",
+    ]);
+    expect(hqInternalMessagesForAgent(answered.internalMessages, "claude")).toHaveLength(0);
+    const roomAfter = toHqTimeline(
+      [message({ id: "m1", createdBy: "user", text: "room chatter" })],
+      HQ_GROUP_ROOM,
+    );
+    expect(roomAfter).toEqual(roomBefore);
+  });
+
+  it("rejects internal traffic that is not inside a single identity", () => {
+    const seated = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(registry, context("a", "dsh")),
+      context("c", "claude"),
+    );
+    // directed across identities
+    expect(hqRegistryAppendInternalMessage(seated, internal("x", "a", "c", "message", 1000))).toBe(
+      seated,
+    );
+    // sender claims an identity its instance does not belong to
+    expect(
+      hqRegistryAppendInternalMessage(seated, {
+        ...internal("x", "a", undefined, "message", 1000),
+        agentKey: "claude",
+      }),
+    ).toBe(seated);
+    // unknown sender or recipient
+    expect(
+      hqRegistryAppendInternalMessage(seated, internal("x", "ghost", undefined, "message", 1000)),
+    ).toBe(seated);
+    expect(
+      hqRegistryAppendInternalMessage(seated, internal("x", "a", "ghost", "message", 1000)),
+    ).toBe(seated);
+    expect(seated.internalMessages).toHaveLength(0);
+  });
+
+  it("shows a promoted instance in its room under its identity's signature", () => {
+    const promoted = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(registry, { ...context("a", "dsh"), roomId: "group" }),
+      context("quiet", "dsh"),
+    );
+    const visible = hqContextsForRoom(promoted.contexts, "group");
+    expect(visible.map((entry) => entry.id)).toEqual(["a"]);
+    for (const entry of visible) {
+      expect(entry.agentKey).toBe("dsh");
+    }
+    expect(hqContextsForRoom(promoted.contexts, "codex")).toHaveLength(0);
+  });
+
+  it("clears the bus with its identity, its instances, and on demand", () => {
+    const seated = hqRegistryUpsertContext(
+      hqRegistryUpsertContext(registry, context("a", "dsh")),
+      context("b", "dsh"),
+    );
+    const withBus = hqRegistryAppendInternalMessage(
+      seated,
+      internal("i1", "a", "b", "message", 1000),
+    );
+    expect(hqRegistryRemoveContext(withBus, "a").internalMessages).toHaveLength(0);
+    expect(hqRegistryClearInternalMessages(withBus, "dsh").internalMessages).toHaveLength(0);
+    // another identity's bus survives a dsh drain but dies with its identity
+    const mixed = hqRegistryUpsertContext(seated, context("c", "claude"));
+    const claudeBus = hqRegistryAppendInternalMessage(mixed, {
+      ...internal("i2", "c", undefined, "message", 1000),
+      agentKey: "claude",
+    });
+    expect(hqRegistryClearInternalMessages(claudeBus, "dsh").internalMessages).toHaveLength(1);
+    expect(hqRegistryRemoveAgent(claudeBus, "claude").internalMessages).toHaveLength(0);
   });
 });

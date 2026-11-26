@@ -100,12 +100,43 @@ export const HqContextSetting = Schema.Struct({
 });
 export type HqContextSetting = typeof HqContextSetting.Type;
 
+/**
+ * One entry of an identity's internal bus: instance-to-instance traffic that never
+ * reaches a room timeline. Both endpoints are instances of the same identity; an
+ * instance is only seen in a room after being promoted to a member there.
+ */
+export const HqInternalMessageKind = Schema.Literals(["message", "delegation", "result"]);
+export type HqInternalMessageKind = typeof HqInternalMessageKind.Type;
+
+export const HqInternalMessageSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** Owner identity; the internal bus never crosses identities. */
+  agentKey: TrimmedNonEmptyString,
+  fromContextId: TrimmedNonEmptyString,
+  /** Omitted means a broadcast to every other instance of the identity. */
+  toContextId: Schema.optionalKey(TrimmedNonEmptyString),
+  kind: HqInternalMessageKind,
+  body: TrimmedString,
+  /** Sender-stamped epoch milliseconds. */
+  ts: Schema.Number,
+});
+export type HqInternalMessageSetting = typeof HqInternalMessageSetting.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
   tasks: Schema.Array(HqTaskSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   contexts: Schema.Array(HqContextSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  internalMessages: Schema.Array(HqInternalMessageSetting).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 export type HqRegistry = typeof HqRegistry.Type;
 
-export const EMPTY_HQ_REGISTRY: HqRegistry = { agents: [], rooms: [], tasks: [], contexts: [] };
+export const EMPTY_HQ_REGISTRY: HqRegistry = {
+  agents: [],
+  rooms: [],
+  tasks: [],
+  contexts: [],
+  internalMessages: [],
+};
