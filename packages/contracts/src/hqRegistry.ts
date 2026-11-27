@@ -83,7 +83,16 @@ export type HqMembershipRequestSetting = typeof HqMembershipRequestSetting.Type;
  * A task is a branch of work owned by one identity inside one room: the room stays the
  * place where it is discussed, the branch is where it is executed.
  */
-export const HqTaskStatus = Schema.Literals(["open", "in_progress", "done"]);
+export const HqTaskStatus = Schema.Literals([
+  "proposed",
+  "approved",
+  "running",
+  "waiting_approval",
+  "blocked",
+  "done",
+  "failed",
+  "cancelled",
+]);
 export type HqTaskStatus = typeof HqTaskStatus.Type;
 
 export const HqTaskSetting = Schema.Struct({
@@ -93,8 +102,16 @@ export const HqTaskSetting = Schema.Struct({
   /** Omitted means the room itself owns the task, e.g. a group task. */
   agentKey: Schema.optionalKey(TrimmedNonEmptyString),
   status: HqTaskStatus,
-  /** Execution branch or worktree path, free-form so HQ never guesses git state. */
+  /** Instance this branch is executed by; omitted means not dispatched yet. */
+  parentContextId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Branch name; free-form so HQ never guesses git state. */
   branch: Schema.optionalKey(TrimmedString),
+  /** Isolated worktree path; kept separate from the branch name on purpose. */
+  worktreePath: Schema.optionalKey(TrimmedString),
+  /** Dispatch record (native thread ref) that makes a `running` state real. */
+  providerRef: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Terminal outcome reference, set together with `done` or `failed`. */
+  resultRef: Schema.optionalKey(TrimmedString),
 });
 export type HqTaskSetting = typeof HqTaskSetting.Type;
 

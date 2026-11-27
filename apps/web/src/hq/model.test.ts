@@ -374,26 +374,26 @@ describe("HQ task branches", () => {
     ...(agentKey ? { agentKey } : {}),
   });
 
-  it("lists a room's tasks with unfinished work first", () => {
+  it("lists a room's tasks with active work first", () => {
     const tasks = [
       task("done", "group", "done"),
-      task("open", "group", "open"),
-      task("running", "group", "in_progress"),
-      task("other-room", "codex", "open"),
+      task("proposed", "group", "proposed"),
+      task("running", "group", "running"),
+      task("other-room", "codex", "proposed"),
     ];
     expect(hqTasksForRoom(tasks, "group").map((entry) => entry.id)).toEqual([
       "running",
-      "open",
+      "proposed",
       "done",
     ]);
   });
 
   it("adds and updates a task by id", () => {
     const registry = hqRegistryToEditable(null);
-    const first = hqRegistryUpsertTask(registry, task("t1", "group", "open"));
+    const first = hqRegistryUpsertTask(registry, task("t1", "group", "proposed"));
     expect(first.tasks.map((entry) => entry.id)).toEqual(["t1"]);
     const renamed = hqRegistryUpsertTask(first, {
-      ...task("t1", "group", "open"),
+      ...task("t1", "group", "proposed"),
       title: "renamed",
     });
     expect(renamed.tasks).toHaveLength(1);
@@ -402,17 +402,91 @@ describe("HQ task branches", () => {
 
   it("changes only the requested task's status", () => {
     const registry = hqRegistryUpsertTask(
-      hqRegistryUpsertTask(hqRegistryToEditable(null), task("t1", "group", "open")),
-      task("t2", "group", "open"),
+      hqRegistryUpsertTask(hqRegistryToEditable(null), task("t1", "group", "approved")),
+      task("t2", "group", "proposed"),
     );
-    const next = hqRegistrySetTaskStatus(registry, "t1", "done");
-    expect(next.tasks.map((entry) => entry.status)).toEqual(["done", "open"]);
+    const next = hqRegistrySetTaskStatus(registry, "t1", "cancelled");
+    expect(next.tasks.map((entry) => entry.status)).toEqual(["cancelled", "proposed"]);
+  });
+
+  it("walks proposed to running to done with traceable dispatch and result", () => {
+    let registry = hqRegistryUpsertTask(
+      hqRegistryToEditable(null),
+      task("t1", "group", "proposed"),
+    );
+    registry = hqRegistrySetTaskStatus(registry, "t1", "approved");
+    expect(registry.tasks[0]!.status).toBe("approved");
+    registry = hqRegistrySetTaskStatus(registry, "t1", "running", {
+      providerRef: "mcp:dispatch-1",
+    });
+    expect(registry.tasks[0]!.status).toBe("running");
+    expect(registry.tasks[0]!.providerRef).toBe("mcp:dispatch-1");
+    registry = hqRegistrySetTaskStatus(registry, "t1", "done", { resultRef: "pr:42" });
+    expect(registry.tasks[0]!.status).toBe("done");
+    expect(registry.tasks[0]!.resultRef).toBe("pr:42");
+    expect(registry.tasks[0]!.providerRef).toBe("mcp:dispatch-1");
+  });
+
+  it("rejects running without a dispatch record and keeps the old status", () => {
+    const registry = hqRegistryUpsertTask(
+      hqRegistryToEditable(null),
+      task("t1", "group", "approved"),
+    );
+    const next = hqRegistrySetTaskStatus(registry, "t1", "running");
+    expect(next).toBe(registry);
+    expect(next.tasks[0]!.status).toBe("approved");
+  });
+
+  it("rejects terminal tasks from moving again", () => {
+    const registry = hqRegistryUpsertTask(
+      hqRegistryToEditable(null),
+      task("t1", "group", "cancelled"),
+    );
+    expect(hqRegistrySetTaskStatus(registry, "t1", "running", { providerRef: "mcp:x" })).toBe(
+      registry,
+    );
+    expect(hqRegistrySetTaskStatus(registry, "t1", "proposed")).toBe(registry);
+  });
+
+  it("cancelling one branch never touches sibling branches", () => {
+    const registry = hqRegistryUpsertTask(
+      hqRegistryUpsertTask(hqRegistryToEditable(null), task("t1", "group", "proposed")),
+      task("t2", "group", "proposed"),
+    );
+    const next = hqRegistrySetTaskStatus(registry, "t1", "cancelled");
+    expect(next.tasks.map((entry) => entry.status)).toEqual(["cancelled", "proposed"]);
+  });
+
+  it("keeps worktree path separate from the branch name", () => {
+    const registry = hqRegistryUpsertTask(hqRegistryToEditable(null), {
+      ...task("t1", "group", "proposed"),
+      branch: "feat/task-1",
+      worktreePath: "E:\\wt\\task-1",
+    });
+    expect(registry.tasks[0]!.branch).toBe("feat/task-1");
+    expect(registry.tasks[0]!.worktreePath).toBe("E:\\wt\\task-1");
+  });
+
+  it("allows resuming from waiting_approval and blocked back to running", () => {
+    let registry = hqRegistryUpsertTask(hqRegistryToEditable(null), {
+      ...task("t1", "group", "running"),
+      providerRef: "mcp:dispatch-1",
+    });
+    registry = hqRegistrySetTaskStatus(registry, "t1", "waiting_approval");
+    expect(registry.tasks[0]!.status).toBe("waiting_approval");
+    registry = hqRegistrySetTaskStatus(registry, "t1", "running");
+    expect(registry.tasks[0]!.status).toBe("running");
+    registry = hqRegistrySetTaskStatus(registry, "t1", "blocked");
+    expect(registry.tasks[0]!.status).toBe("blocked");
+    registry = hqRegistrySetTaskStatus(registry, "t1", "failed", { resultRef: "log:9" });
+    expect(registry.tasks[0]!.status).toBe("failed");
+    expect(registry.tasks[0]!.resultRef).toBe("log:9");
   });
 
   it("drops a contact's tasks ownership and a removed room's tasks", () => {
     const registry = hqRegistryUpsertTask(
       hqRegistryToEditable(null),
-      task("t1", "group", "open", "dsh"),
+      task("t1", "group", "proposed", "dsh"),
     );
     const withoutAgent = hqRegistryRemoveAgent(registry, "dsh");
     expect(withoutAgent.tasks[0]!.agentKey).toBeUndefined();
@@ -425,7 +499,7 @@ describe("HQ task branches", () => {
       agents: [...HQ_AGENTS],
       rooms: [...HQ_ROOMS],
       membershipRequests: [],
-      tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
+      tasks: [task("ghost", "deleted-room", "proposed"), task("live", "group", "proposed")],
       contexts: [],
       internalMessages: [],
     };

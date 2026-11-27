@@ -217,9 +217,13 @@ function HqTasks({ tasks, onPick }: { tasks: readonly HqTask[]; onPick: (task: H
               "size-1.5 rounded-full",
               task.status === "done"
                 ? "bg-success"
-                : task.status === "in_progress"
+                : task.status === "running"
                   ? "bg-primary"
-                  : "bg-muted-foreground/40",
+                  : task.status === "failed"
+                    ? "bg-destructive"
+                    : task.status === "cancelled"
+                      ? "bg-muted-foreground/20"
+                      : "bg-muted-foreground/40",
             )}
           />
           {task.title}

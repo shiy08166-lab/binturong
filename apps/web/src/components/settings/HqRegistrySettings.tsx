@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import {
+  HQ_TASK_TRANSITIONS,
   hqAgentCapabilities,
   hqAgentTransport,
   hqInternalMessagesForAgent,
@@ -97,9 +98,14 @@ const buildSubroom = (
   memberKeys: [...memberKeys],
 });
 const TASK_STATUS_LABELS: Readonly<Record<HqTask["status"], string>> = {
-  open: msg("Open"),
-  in_progress: msg("In progress"),
+  proposed: msg("Proposed"),
+  approved: msg("Approved"),
+  running: msg("Running"),
+  waiting_approval: msg("Waiting approval"),
+  blocked: msg("Blocked"),
   done: msg("Done"),
+  failed: msg("Failed"),
+  cancelled: msg("Cancelled"),
 };
 const CONTEXT_STATUS_LABELS: Readonly<Record<HqContext["status"], string>> = {
   idle: msg("Idle"),
@@ -184,6 +190,9 @@ export function HqRegistrySettingsPanel() {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskRoomId, setNewTaskRoomId] = useState(registry.rooms[0]?.id ?? "");
   const [newTaskAgentKey, setNewTaskAgentKey] = useState(ROOM_ONLY);
+  // Per-task dispatch refs typed before picking "running": running is only real
+  // with a dispatch record, so the state machine rejects the move without one.
+  const [taskDispatchRefs, setTaskDispatchRefs] = useState<Readonly<Record<string, string>>>({});
   const addTask = () => {
     const title = newTaskTitle.trim();
     if (title.length === 0 || newTaskRoomId.length === 0) return;
@@ -191,7 +200,7 @@ export function HqRegistrySettingsPanel() {
       id: randomUUID(),
       title,
       roomId: newTaskRoomId,
-      status: "open",
+      status: "proposed",
       ...(newTaskAgentKey.length > 0 ? { agentKey: newTaskAgentKey } : {}),
     };
     save(hqRegistryUpsertTask(registry, task));
@@ -669,11 +678,34 @@ export function HqRegistrySettingsPanel() {
                 }
                 control={
                   <div className="flex items-center gap-2">
+                    {HQ_TASK_TRANSITIONS[task.status].includes("running") && !task.providerRef ? (
+                      <Input
+                        className="w-36"
+                        aria-label={"Dispatch ref " + task.title}
+                        placeholder={gt("mcp: thread ref")}
+                        value={taskDispatchRefs[task.id] ?? ""}
+                        onChange={(event) =>
+                          setTaskDispatchRefs({
+                            ...taskDispatchRefs,
+                            [task.id]: event.target.value,
+                          })
+                        }
+                      />
+                    ) : null}
                     <Select
                       value={task.status}
-                      onValueChange={(value) =>
-                        save(hqRegistrySetTaskStatus(registry, task.id, value as HqTask["status"]))
-                      }
+                      disabled={HQ_TASK_TRANSITIONS[task.status].length === 0}
+                      onValueChange={(value) => {
+                        const dispatchRef = taskDispatchRefs[task.id]?.trim();
+                        save(
+                          hqRegistrySetTaskStatus(
+                            registry,
+                            task.id,
+                            value as HqTask["status"],
+                            dispatchRef ? { providerRef: dispatchRef } : undefined,
+                          ),
+                        );
+                      }}
                     >
                       <SelectTrigger
                         size="sm"
@@ -687,7 +719,7 @@ export function HqRegistrySettingsPanel() {
                         </SelectValue>
                       </SelectTrigger>
                       <SelectPopup align="end" alignItemWithTrigger={false}>
-                        {(Object.keys(TASK_STATUS_LABELS) as HqTask["status"][]).map((status) => (
+                        {HQ_TASK_TRANSITIONS[task.status].map((status) => (
                           <SelectItem key={status} value={status}>
                             {m(TASK_STATUS_LABELS[status])}
                           </SelectItem>

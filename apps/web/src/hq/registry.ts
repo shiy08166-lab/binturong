@@ -330,9 +330,35 @@ export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom |
   return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
 
-/** Tasks discussed in one room, open work first so finished branches sink to the bottom. */
+/**
+ * Legal task status transitions. Terminal states (done/failed/cancelled) have no
+ * outgoing edges: a cancelled branch cannot be quietly restarted, a new task is
+ * created instead, and cancelling one branch never touches other branches.
+ */
+export const HQ_TASK_TRANSITIONS: Readonly<Record<HqTask["status"], readonly HqTask["status"][]>> =
+  {
+    proposed: ["approved", "cancelled"],
+    approved: ["running", "cancelled"],
+    running: ["waiting_approval", "blocked", "done", "failed", "cancelled"],
+    waiting_approval: ["running", "blocked", "cancelled"],
+    blocked: ["running", "failed", "cancelled"],
+    done: [],
+    failed: [],
+    cancelled: [],
+  };
+
+/** Tasks discussed in one room, active work first so finished branches sink to the bottom. */
 export function hqTasksForRoom(tasks: readonly HqTask[], roomId: string): readonly HqTask[] {
-  const rank: Readonly<Record<HqTask["status"], number>> = { in_progress: 0, open: 1, done: 2 };
+  const rank: Readonly<Record<HqTask["status"], number>> = {
+    running: 0,
+    waiting_approval: 1,
+    blocked: 2,
+    approved: 3,
+    proposed: 4,
+    done: 5,
+    failed: 6,
+    cancelled: 7,
+  };
   return tasks
     .filter((task) => task.roomId === roomId)
     .sort((left, right) => rank[left.status] - rank[right.status]);
@@ -498,14 +524,37 @@ export function hqRegistryRemoveTask(registry: HqRegistry, id: string): HqRegist
   return { ...registry, tasks: registry.tasks.filter((task) => task.id !== id) };
 }
 
+/**
+ * Move one task along the state machine. `running` is only real with a dispatch
+ * record: it requires an existing providerRef or one passed here. Terminal states
+ * accept no further transitions; only done/failed accept a resultRef.
+ */
 export function hqRegistrySetTaskStatus(
   registry: HqRegistry,
   id: string,
   status: HqTask["status"],
+  refs?: { providerRef?: string; resultRef?: string },
 ): HqRegistry {
+  const task = registry.tasks.find((current) => current.id === id);
+  if (!task) return registry;
+  if (!HQ_TASK_TRANSITIONS[task.status].includes(status)) return registry;
+  if (status === "running" && !refs?.providerRef && !task.providerRef) return registry;
+  const providerRef =
+    status === "running" && refs?.providerRef ? refs.providerRef : task.providerRef;
+  const resultRef =
+    (status === "done" || status === "failed") && refs?.resultRef ? refs.resultRef : task.resultRef;
   return {
     ...registry,
-    tasks: registry.tasks.map((task) => (task.id === id ? { ...task, status } : task)),
+    tasks: registry.tasks.map((current) =>
+      current.id === id
+        ? {
+            ...current,
+            status,
+            ...(providerRef === undefined ? {} : { providerRef }),
+            ...(resultRef === undefined ? {} : { resultRef }),
+          }
+        : current,
+    ),
   };
 }
 
