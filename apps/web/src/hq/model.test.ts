@@ -13,13 +13,16 @@ import {
   hqContextsForAgent,
   hqContextsForRoom,
   hqInternalMessagesForAgent,
+  hqMembershipRequestsForRoom,
   hqRegistryAddAgent,
   hqRegistryAppendInternalMessage,
   hqRegistryClearInternalMessages,
+  hqRegistryDecideRoomMembership,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveRoom,
   hqRegistryRemoveTask,
+  hqRegistryRequestRoomMembership,
   hqRegistrySetContextStatus,
   hqRegistrySetRoomParent,
   hqRegistrySetTaskStatus,
@@ -37,6 +40,7 @@ import {
   type HqAgent,
   type HqContext,
   type HqInternalMessage,
+  type HqMembershipRequest,
   type HqRoom,
   type HqTask,
 } from "./registry";
@@ -71,7 +75,14 @@ describe("HQ registry", () => {
     for (const saved of [
       undefined,
       null,
-      { agents: [], rooms: [], tasks: [], contexts: [], internalMessages: [] },
+      {
+        agents: [],
+        rooms: [],
+        membershipRequests: [],
+        tasks: [],
+        contexts: [],
+        internalMessages: [],
+      },
     ]) {
       const resolved = resolveHqRegistry(saved);
       expect(resolved.rooms.map((room) => room.id)).toEqual(HQ_ROOMS.map((room) => room.id));
@@ -102,6 +113,7 @@ describe("HQ registry", () => {
           agentKey: "builder",
         },
       ],
+      membershipRequests: [],
       tasks: [],
       contexts: [],
       internalMessages: [],
@@ -114,6 +126,7 @@ describe("HQ registry", () => {
     const resolved = resolveHqRegistry({
       agents: [],
       rooms: [{ ...HQ_GROUP_ROOM, id: "gone", kind: "direct", agentKey: "missing" }],
+      membershipRequests: [],
       tasks: [],
       contexts: [],
       internalMessages: [],
@@ -242,6 +255,7 @@ describe("HQ registry editing", () => {
       resolveHqRegistry({
         agents: [],
         rooms: [],
+        membershipRequests: [],
         tasks: [],
         contexts: [],
         internalMessages: [],
@@ -297,6 +311,7 @@ describe("HQ room tree", () => {
     const registry = {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
+      membershipRequests: [],
       tasks: [],
       contexts: [],
       internalMessages: [],
@@ -311,6 +326,7 @@ describe("HQ room tree", () => {
     const registry = {
       agents: [...hqRegistryToEditable(undefined).agents],
       rooms: [...treeFixture()],
+      membershipRequests: [],
       tasks: [],
       contexts: [],
       internalMessages: [],
@@ -334,6 +350,7 @@ describe("HQ room tree", () => {
     const resolved = resolveHqRegistry({
       agents: [...next.agents],
       rooms: [...next.rooms],
+      membershipRequests: [],
       tasks: [],
       contexts: [],
       internalMessages: [],
@@ -407,6 +424,7 @@ describe("HQ task branches", () => {
     const saved = {
       agents: [...HQ_AGENTS],
       rooms: [...HQ_ROOMS],
+      membershipRequests: [],
       tasks: [task("ghost", "deleted-room", "open"), task("live", "group", "open")],
       contexts: [],
       internalMessages: [],
@@ -496,6 +514,7 @@ describe("HQ instances", () => {
       hqRegistryToEditable({
         agents: [...registry.agents],
         rooms: [...registry.rooms],
+        membershipRequests: [],
         tasks: [],
         contexts: [],
         internalMessages: [],
@@ -512,6 +531,7 @@ describe("HQ instances", () => {
     const saved = {
       agents: registry.agents,
       rooms: registry.rooms,
+      membershipRequests: [],
       tasks: [],
       contexts: [
         context("fine", "dsh", "idle"),
@@ -635,5 +655,113 @@ describe("HQ internal bus", () => {
     });
     expect(hqRegistryClearInternalMessages(claudeBus, "dsh").internalMessages).toHaveLength(1);
     expect(hqRegistryRemoveAgent(claudeBus, "claude").internalMessages).toHaveLength(0);
+  });
+});
+
+describe("HQ membership approval", () => {
+  const registry = hqRegistryToEditable(null);
+  const groupMembers = HQ_GROUP_ROOM.kind === "group" ? HQ_GROUP_ROOM.memberKeys : [];
+  const subroom: Extract<HqRoom, { kind: "group" }> = {
+    id: "sub",
+    name: "子群",
+    threadId: HQ_GROUP_ROOM.threadId,
+    parentRoomId: "group",
+    kind: "group",
+    memberKeys: ["dsh"],
+  };
+  const request = (
+    id: string,
+    roomId: string,
+    agentKey: string,
+    requestedBy = "dsh",
+  ): HqMembershipRequest => ({ id, roomId, agentKey, requestedBy, state: "pending", ts: 1000 });
+
+  it("records an invitation as pending without touching the room's members", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const invited = hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude"));
+    expect(invited.membershipRequests.map((entry) => entry.id)).toEqual(["r1"]);
+    expect(invited.membershipRequests[0]).toMatchObject({ state: "pending" });
+    const sub = invited.rooms.find((room) => room.id === "sub");
+    expect(sub?.kind === "group" ? sub.memberKeys : []).toEqual(["dsh"]);
+    // The main group is untouched by another room's invitation.
+    const mainGroup = invited.rooms.find((room) => room.id === "group");
+    expect(mainGroup?.kind === "group" ? mainGroup.memberKeys : []).toEqual(groupMembers);
+  });
+
+  it("approves a pending invitation into the room's members, exactly once", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const invited = hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude"));
+    const approved = hqRegistryDecideRoomMembership(invited, "r1", "approved");
+    const sub = approved.rooms.find((room) => room.id === "sub");
+    expect(sub?.kind === "group" ? sub.memberKeys : []).toEqual(["dsh", "claude"]);
+    expect(approved.membershipRequests[0]).toMatchObject({ state: "approved" });
+    // A decided request settles no second time.
+    expect(hqRegistryDecideRoomMembership(approved, "r1", "rejected")).toBe(approved);
+    // Approving twice keeps the members list without duplicates.
+    expect(hqRegistryRequestRoomMembership(approved, request("r2", "sub", "claude"))).toBe(
+      approved,
+    );
+  });
+
+  it("rejects a pending invitation without changing the room", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const invited = hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude"));
+    const rejected = hqRegistryDecideRoomMembership(invited, "r1", "rejected");
+    const sub = rejected.rooms.find((room) => room.id === "sub");
+    expect(sub?.kind === "group" ? sub.memberKeys : []).toEqual(["dsh"]);
+    expect(rejected.membershipRequests[0]).toMatchObject({ state: "rejected" });
+  });
+
+  it("drops pointless or invalid invitations instead of recording them", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const seated = withRoom;
+    // already a member
+    expect(hqRegistryRequestRoomMembership(seated, request("r1", "sub", "dsh"))).toBe(seated);
+    // unknown contact
+    expect(hqRegistryRequestRoomMembership(seated, request("r1", "sub", "ghost"))).toBe(seated);
+    // not a group room (direct rooms have no memberKeys to extend)
+    expect(hqRegistryRequestRoomMembership(seated, request("r1", "claude", "codex"))).toBe(seated);
+    // unknown room
+    expect(hqRegistryRequestRoomMembership(seated, request("r1", "gone", "claude"))).toBe(seated);
+    // duplicate pending invitation for the same room and contact
+    const invited = hqRegistryRequestRoomMembership(seated, request("r1", "sub", "claude"));
+    expect(hqRegistryRequestRoomMembership(invited, request("r2", "sub", "claude"))).toBe(invited);
+    // deciding a request that was never filed is a no-op
+    expect(hqRegistryDecideRoomMembership(seated, "missing", "approved")).toBe(seated);
+    expect(seated.membershipRequests).toHaveLength(0);
+  });
+
+  it("lists a room's requests pending-first and clears them with the room or contact", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const second = { ...subroom, id: "sub2" };
+    const seated = hqRegistryUpsertRoom(withRoom, second);
+    const invited = hqRegistryRequestRoomMembership(
+      hqRegistryRequestRoomMembership(seated, request("r1", "sub", "claude")),
+      request("r2", "sub2", "codex"),
+    );
+    expect(hqMembershipRequestsForRoom(invited.membershipRequests, "sub").map((e) => e.id)).toEqual(
+      ["r1"],
+    );
+    expect(hqRegistryRemoveRoom(invited, "sub").membershipRequests.map((e) => e.id)).toEqual([
+      "r2",
+    ]);
+    // Removing a contact only clears that contact's invitations; others survive.
+    expect(hqRegistryRemoveAgent(invited, "codex").membershipRequests.map((e) => e.id)).toEqual([
+      "r1",
+    ]);
+  });
+
+  it("hides invitations whose room or contact no longer exists", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const invited = hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude"));
+    const saved = {
+      agents: invited.agents.filter((agent) => agent.key !== "claude"),
+      rooms: invited.rooms,
+      membershipRequests: invited.membershipRequests,
+      tasks: [],
+      contexts: [],
+      internalMessages: [],
+    };
+    expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
 });

@@ -25,10 +25,12 @@ export type HqRoom = HqRoomSetting;
 export type HqTask = HqTaskSetting;
 export type HqContext = HqRegistry["contexts"][number];
 export type HqInternalMessage = HqRegistry["internalMessages"][number];
+export type HqMembershipRequest = HqRegistry["membershipRequests"][number];
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
   readonly rooms: readonly HqRoom[];
+  readonly membershipRequests: readonly HqMembershipRequest[];
   readonly tasks: readonly HqTask[];
   readonly contexts: readonly HqContext[];
   readonly internalMessages: readonly HqInternalMessage[];
@@ -95,6 +97,7 @@ export const HQ_ROOMS: readonly HqRoom[] = [
 const BUILT_IN: HqRegistryView = {
   agents: HQ_AGENTS,
   rooms: HQ_ROOMS,
+  membershipRequests: [],
   tasks: [],
   contexts: [],
   internalMessages: [],
@@ -137,7 +140,18 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
       contextIds.has(message.fromContextId) &&
       (message.toContextId === undefined || contextIds.has(message.toContextId)),
   );
-  return { agents: resolvedAgents, rooms: normalizedRooms, tasks, contexts, internalMessages };
+  // An invitation naming a deleted room or contact has nobody left to decide it.
+  const membershipRequests = (saved?.membershipRequests ?? []).filter(
+    (request) => roomIds.has(request.roomId) && agentKeys.has(request.agentKey),
+  );
+  return {
+    agents: resolvedAgents,
+    rooms: normalizedRooms,
+    membershipRequests,
+    tasks,
+    contexts,
+    internalMessages,
+  };
 }
 
 export interface HqRoomNode {
@@ -330,6 +344,7 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
   return {
     agents: view.agents.map((agent) => ({ ...agent })),
     rooms: view.rooms.map((room) => ({ ...room })),
+    membershipRequests: view.membershipRequests.map((request) => ({ ...request })),
     tasks: view.tasks.map((task) => ({ ...task })),
     contexts: view.contexts.map((context) => ({ ...context })),
     internalMessages: view.internalMessages.map((message) => ({ ...message })),
@@ -369,6 +384,8 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
     contexts: registry.contexts.filter((context) => context.agentKey !== key),
     // The internal bus belongs to the identity, so removing the identity drains it.
     internalMessages: registry.internalMessages.filter((message) => message.agentKey !== key),
+    // Invitations naming the removed contact have nobody left to decide them.
+    membershipRequests: registry.membershipRequests.filter((request) => request.agentKey !== key),
   };
 }
 
@@ -396,7 +413,75 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
       const { roomId: _dropped, ...rest } = context;
       return rest as HqContext;
     }),
+    membershipRequests: registry.membershipRequests.filter((request) => request.roomId !== id),
   };
+}
+
+/**
+ * Record an invitation into one group room. Members only change when the user approves,
+ * so the request lands as pending and duplicate or pointless requests are dropped:
+ * inviting a member, an unknown contact, or into a room that is not a group.
+ */
+export function hqRegistryRequestRoomMembership(
+  registry: HqRegistry,
+  request: HqMembershipRequest,
+): HqRegistry {
+  const room = registry.rooms.find((candidate) => candidate.id === request.roomId);
+  if (!room || room.kind !== "group") return registry;
+  if (!registry.agents.some((agent) => agent.key === request.agentKey)) return registry;
+  if (room.memberKeys.includes(request.agentKey)) return registry;
+  const waiting = registry.membershipRequests.some(
+    (candidate) =>
+      candidate.state === "pending" &&
+      candidate.roomId === request.roomId &&
+      candidate.agentKey === request.agentKey,
+  );
+  if (waiting) return registry;
+  return { ...registry, membershipRequests: [...registry.membershipRequests, request] };
+}
+
+/**
+ * Settle one pending invitation. Approving adds the contact to the room's members;
+ * rejecting leaves the room untouched. A decided request can never be settled again.
+ */
+export function hqRegistryDecideRoomMembership(
+  registry: HqRegistry,
+  requestId: string,
+  state: Exclude<HqMembershipRequest["state"], "pending">,
+): HqRegistry {
+  const request = registry.membershipRequests.find((candidate) => candidate.id === requestId);
+  if (!request || request.state !== "pending") return registry;
+  return {
+    ...registry,
+    membershipRequests: registry.membershipRequests.map((candidate) =>
+      candidate.id === requestId ? { ...candidate, state } : candidate,
+    ),
+    rooms:
+      state === "approved"
+        ? registry.rooms.map((room) =>
+            room.id === request.roomId &&
+            room.kind === "group" &&
+            !room.memberKeys.includes(request.agentKey)
+              ? { ...room, memberKeys: [...room.memberKeys, request.agentKey] }
+              : room,
+          )
+        : registry.rooms,
+  };
+}
+
+/** Every membership request of one room, pending ones first so approvals stay on top. */
+export function hqMembershipRequestsForRoom(
+  requests: readonly HqMembershipRequest[],
+  roomId: string,
+): readonly HqMembershipRequest[] {
+  const rank: Readonly<Record<HqMembershipRequest["state"], number>> = {
+    pending: 0,
+    approved: 1,
+    rejected: 2,
+  };
+  return requests
+    .filter((request) => request.roomId === roomId)
+    .sort((left, right) => rank[left.state] - rank[right.state] || left.ts - right.ts);
 }
 
 export function hqRegistryUpsertTask(registry: HqRegistry, task: HqTask): HqRegistry {

@@ -60,6 +60,26 @@ export const HqRoomSetting = Schema.Union([
 export type HqRoomSetting = typeof HqRoomSetting.Type;
 
 /**
+ * An invitation into one group room waits for the user's approval: the request is
+ * recorded, but the room's members only change once the user decides it.
+ */
+export const HqMembershipRequestState = Schema.Literals(["pending", "approved", "rejected"]);
+export type HqMembershipRequestState = typeof HqMembershipRequestState.Type;
+
+export const HqMembershipRequestSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  roomId: TrimmedNonEmptyString,
+  /** Contact invited into the room; rooms own their members, requests never imply one. */
+  agentKey: TrimmedNonEmptyString,
+  /** Who asked for the invitation, e.g. an agent key or "user". */
+  requestedBy: TrimmedNonEmptyString,
+  state: HqMembershipRequestState,
+  /** Requester-stamped epoch milliseconds. */
+  ts: Schema.Number,
+});
+export type HqMembershipRequestSetting = typeof HqMembershipRequestSetting.Type;
+
+/**
  * A task is a branch of work owned by one identity inside one room: the room stays the
  * place where it is discussed, the branch is where it is executed.
  */
@@ -125,6 +145,9 @@ export type HqInternalMessageSetting = typeof HqInternalMessageSetting.Type;
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
+  membershipRequests: Schema.Array(HqMembershipRequestSetting).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   tasks: Schema.Array(HqTaskSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   contexts: Schema.Array(HqContextSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   internalMessages: Schema.Array(HqInternalMessageSetting).pipe(
@@ -136,6 +159,7 @@ export type HqRegistry = typeof HqRegistry.Type;
 export const EMPTY_HQ_REGISTRY: HqRegistry = {
   agents: [],
   rooms: [],
+  membershipRequests: [],
   tasks: [],
   contexts: [],
   internalMessages: [],

@@ -1,6 +1,6 @@
 import { ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useGT } from "gt-react";
 
 import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
@@ -8,12 +8,15 @@ import {
   hqAgentCapabilities,
   hqAgentTransport,
   hqInternalMessagesForAgent,
+  hqMembershipRequestsForRoom,
   hqRegistryAddAgent,
   hqRegistryAppendInternalMessage,
   hqRegistryClearInternalMessages,
+  hqRegistryDecideRoomMembership,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveTask,
+  hqRegistryRequestRoomMembership,
   hqRegistrySetContextStatus,
   hqRegistrySetTaskStatus,
   hqRegistryUpsertContext,
@@ -26,7 +29,14 @@ import {
   hqRoomParentOptions,
   hqRoomTree,
 } from "../../hq/registry";
-import type { HqAgent, HqContext, HqInternalMessage, HqTask } from "../../hq/registry";
+import type {
+  HqAgent,
+  HqContext,
+  HqInternalMessage,
+  HqMembershipRequest,
+  HqRoom,
+  HqTask,
+} from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -56,6 +66,36 @@ const TOP_LEVEL = "";
 const ROOM_ONLY = "";
 const NO_PARENT = msg("Top level");
 const NO_AGENT = msg("Room only");
+
+/**
+ * C2: an invitation is filed by the user from the settings page, so the requester is
+ * always "user" here; agent-originated requests would arrive through the seat.
+ */
+const buildMembershipRequest = (roomId: string, agentKey: string): HqMembershipRequest => ({
+  id: randomUUID(),
+  roomId,
+  agentKey,
+  requestedBy: "user",
+  state: "pending",
+  ts: Date.now(),
+});
+
+/**
+ * C2: a subgroup starts without a native thread; the placeholder id keeps the room
+ * model total and is replaced by the real thread once the room is used.
+ */
+const buildSubroom = (
+  name: string,
+  parentRoomId: string | undefined,
+  memberKeys: readonly string[],
+): HqRoom => ({
+  id: name,
+  kind: "group",
+  name,
+  threadId: ThreadId.make("mcp:" + randomUUID()),
+  ...(parentRoomId === undefined ? {} : { parentRoomId }),
+  memberKeys: [...memberKeys],
+});
 const TASK_STATUS_LABELS: Readonly<Record<HqTask["status"], string>> = {
   open: msg("Open"),
   in_progress: msg("In progress"),
@@ -183,6 +223,35 @@ export function HqRegistrySettingsPanel() {
     setNewContextWorkdir("");
     setNewContextBranch("");
   };
+  const [newRoomName, setNewRoomName] = useState("");
+  const [newRoomParent, setNewRoomParent] = useState(TOP_LEVEL);
+  const [newRoomMembers, setNewRoomMembers] = useState<readonly string[]>([]);
+  const newRoomId = newRoomName.trim();
+  // Creating must never silently overwrite an existing room with the same id.
+  const newRoomIdTaken = registry.rooms.some((room) => room.id === newRoomId);
+  const addRoom = () => {
+    if (newRoomId.length === 0 || newRoomIdTaken) return;
+    save(
+      hqRegistryUpsertRoom(
+        registry,
+        buildSubroom(
+          newRoomId,
+          newRoomParent === TOP_LEVEL ? undefined : newRoomParent,
+          newRoomMembers,
+        ),
+      ),
+    );
+    setNewRoomName("");
+    setNewRoomParent(TOP_LEVEL);
+    setNewRoomMembers([]);
+  };
+  const [invitePick, setInvitePick] = useState<Record<string, string>>({});
+  const invite = (roomId: string) => {
+    const agentKey = invitePick[roomId];
+    if (!agentKey) return;
+    save(hqRegistryRequestRoomMembership(registry, buildMembershipRequest(roomId, agentKey)));
+    setInvitePick((current) => ({ ...current, [roomId]: "" }));
+  };
   const [busFromId, setBusFromId] = useState("");
   const [busToId, setBusToId] = useState("");
   const [busKind, setBusKind] = useState<HqInternalMessage["kind"]>("message");
@@ -307,66 +376,273 @@ export function HqRegistrySettingsPanel() {
         {tree.map(({ room, depth }) => {
           const parentRoomId = room.parentRoomId ?? TOP_LEVEL;
           const parentOptions = hqRoomParentOptions(registry.rooms, room.id);
+          const requests = hqMembershipRequestsForRoom(registry.membershipRequests, room.id);
+          const invitable =
+            room.kind === "group"
+              ? registry.agents.filter(
+                  (agent) =>
+                    !room.memberKeys.includes(agent.key) &&
+                    !requests.some(
+                      (entry) => entry.state === "pending" && entry.agentKey === agent.key,
+                    ),
+                )
+              : [];
+          const invitePickKey = invitePick[room.id] ?? "";
+          const memberNames =
+            room.kind === "group"
+              ? room.memberKeys
+                  .map((key) => registry.agents.find((agent) => agent.key === key)?.name ?? key)
+                  .join(", ")
+              : "";
           return (
-            <SettingsRow
-              key={room.id}
-              title={(depth > 0 ? "↳ ".repeat(depth) : "") + room.name}
-              description={
-                (room.kind === "group" ? gt("Group chat") : gt("Direct chat")) +
-                (room.parentRoomId ? " · " + gt("Nested room") : "")
-              }
-              control={
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={parentRoomId}
-                    onValueChange={(value) => {
-                      const nextParent =
-                        typeof value === "string" && value.length > 0 ? value : null;
-                      save(hqRegistrySetRoomParent(registry, room.id, nextParent));
-                    }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-44"
-                      aria-label={gt("Parent room") + " " + room.id}
+            <Fragment key={room.id}>
+              <SettingsRow
+                title={(depth > 0 ? "↳ ".repeat(depth) : "") + room.name}
+                description={
+                  (room.kind === "group" ? gt("Group chat") : gt("Direct chat")) +
+                  (room.parentRoomId ? " · " + gt("Nested room") : "")
+                }
+                control={
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={parentRoomId}
+                      onValueChange={(value) => {
+                        const nextParent =
+                          typeof value === "string" && value.length > 0 ? value : null;
+                        save(hqRegistrySetRoomParent(registry, room.id, nextParent));
+                      }}
                     >
-                      <SelectValue>
-                        {(value: string | null) =>
-                          !value
-                            ? m(NO_PARENT)
-                            : (registry.rooms.find((candidate) => candidate.id === value)?.name ??
-                              m(NO_PARENT))
-                        }
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      <SelectItem value={TOP_LEVEL}>{m(NO_PARENT)}</SelectItem>
-                      {hqRoomTree(parentOptions).map(({ room: option, depth: optionDepth }) => (
-                        <SelectItem key={option.id} value={option.id}>
-                          {"· ".repeat(optionDepth) + option.name}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                  <NameField
-                    label={gt("Room name") + " " + room.id}
-                    value={room.name}
-                    onCommit={(name) => save(hqRegistryUpsertRoom(registry, { ...room, name }))}
+                      <SelectTrigger
+                        size="sm"
+                        className="w-44"
+                        aria-label={gt("Parent room") + " " + room.id}
+                      >
+                        <SelectValue>
+                          {(value: string | null) =>
+                            !value
+                              ? m(NO_PARENT)
+                              : (registry.rooms.find((candidate) => candidate.id === value)?.name ??
+                                m(NO_PARENT))
+                          }
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="end" alignItemWithTrigger={false}>
+                        <SelectItem value={TOP_LEVEL}>{m(NO_PARENT)}</SelectItem>
+                        {hqRoomTree(parentOptions).map(({ room: option, depth: optionDepth }) => (
+                          <SelectItem key={option.id} value={option.id}>
+                            {"· ".repeat(optionDepth) + option.name}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    <NameField
+                      label={gt("Room name") + " " + room.id}
+                      value={room.name}
+                      onCommit={(name) => save(hqRegistryUpsertRoom(registry, { ...room, name }))}
+                    />
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost-destructive"
+                      aria-label={gt("Remove") + " " + room.name}
+                      onClick={() => save(hqRegistryRemoveRoom(registry, room.id))}
+                    >
+                      {gt("Remove")}
+                    </Button>
+                  </div>
+                }
+              />
+              {room.kind === "group" ? (
+                <>
+                  <SettingsRow
+                    title={gt("Members") + " · " + room.name}
+                    description={
+                      memberNames.length > 0
+                        ? memberNames
+                        : gt("No members yet; invite a contact below.")
+                    }
+                    control={
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={invitePickKey}
+                          onValueChange={(value) =>
+                            setInvitePick((current) => ({
+                              ...current,
+                              [room.id]: typeof value === "string" ? value : "",
+                            }))
+                          }
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            className="w-40"
+                            aria-label={gt("Invite a contact") + " " + room.id}
+                          >
+                            <SelectValue>
+                              {(value: string | null) => {
+                                const agent = registry.agents.find(
+                                  (candidate) => candidate.key === value,
+                                );
+                                return agent ? agent.name : gt("Invite a contact");
+                              }}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup align="end" alignItemWithTrigger={false}>
+                            {invitable.map((agent) => (
+                              <SelectItem key={agent.key} value={agent.key}>
+                                {agent.name}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                        <Button
+                          type="button"
+                          size="xs"
+                          disabled={invitePickKey.length === 0}
+                          onClick={() => invite(room.id)}
+                        >
+                          {gt("Invite")}
+                        </Button>
+                      </div>
+                    }
                   />
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost-destructive"
-                    aria-label={gt("Remove") + " " + room.name}
-                    onClick={() => save(hqRegistryRemoveRoom(registry, room.id))}
-                  >
-                    {gt("Remove")}
-                  </Button>
-                </div>
-              }
-            />
+                  {requests.map((entry) => {
+                    const invitee =
+                      registry.agents.find((agent) => agent.key === entry.agentKey)?.name ??
+                      entry.agentKey;
+                    const requester =
+                      registry.agents.find((agent) => agent.key === entry.requestedBy)?.name ??
+                      entry.requestedBy;
+                    return (
+                      <SettingsRow
+                        key={entry.id}
+                        title={invitee + " → " + room.name}
+                        description={
+                          gt("Requested by") +
+                          " " +
+                          requester +
+                          " · " +
+                          (entry.state === "pending"
+                            ? gt("Waiting for approval; members stay unchanged until you decide.")
+                            : entry.state === "approved"
+                              ? gt("Approved")
+                              : gt("Rejected"))
+                        }
+                        control={
+                          entry.state === "pending" ? (
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="xs"
+                                aria-label={gt("Approve") + " " + invitee + " " + room.id}
+                                onClick={() =>
+                                  save(
+                                    hqRegistryDecideRoomMembership(registry, entry.id, "approved"),
+                                  )
+                                }
+                              >
+                                {gt("Approve")}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost-destructive"
+                                aria-label={gt("Reject") + " " + invitee + " " + room.id}
+                                onClick={() =>
+                                  save(
+                                    hqRegistryDecideRoomMembership(registry, entry.id, "rejected"),
+                                  )
+                                }
+                              >
+                                {gt("Reject")}
+                              </Button>
+                            </div>
+                          ) : undefined
+                        }
+                      />
+                    );
+                  })}
+                </>
+              ) : null}
+            </Fragment>
           );
         })}
+        <SettingsRow
+          title={gt("New subgroup")}
+          description={gt(
+            "Members are picked explicitly; a subgroup never inherits its parent's members.",
+          )}
+          control={
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label={gt("New room name")}
+                  className="w-40"
+                  value={newRoomName}
+                  onChange={(event) => setNewRoomName(event.target.value)}
+                />
+                <Select
+                  value={newRoomParent}
+                  onValueChange={(value) =>
+                    setNewRoomParent(
+                      typeof value === "string" && value.length > 0 ? value : TOP_LEVEL,
+                    )
+                  }
+                >
+                  <SelectTrigger size="sm" className="w-36" aria-label={gt("New room parent")}>
+                    <SelectValue>
+                      {(value: string | null) =>
+                        !value
+                          ? m(NO_PARENT)
+                          : (registry.rooms.find((candidate) => candidate.id === value)?.name ??
+                            m(NO_PARENT))
+                      }
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value={TOP_LEVEL}>{m(NO_PARENT)}</SelectItem>
+                    {hqRoomTree(registry.rooms).map(({ room: option, depth: optionDepth }) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {"· ".repeat(optionDepth) + option.name}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1">
+                {registry.agents.map((agent) => {
+                  const picked = newRoomMembers.includes(agent.key);
+                  return (
+                    <Button
+                      key={agent.key}
+                      type="button"
+                      size="xs"
+                      variant={picked ? "default" : "outline"}
+                      aria-pressed={picked}
+                      aria-label={gt("Member") + " " + agent.name}
+                      onClick={() =>
+                        setNewRoomMembers(
+                          picked
+                            ? newRoomMembers.filter((key) => key !== agent.key)
+                            : [...newRoomMembers, agent.key],
+                        )
+                      }
+                    >
+                      {agent.name}
+                    </Button>
+                  );
+                })}
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                disabled={newRoomId.length === 0 || newRoomIdTaken}
+                onClick={addRoom}
+              >
+                {newRoomIdTaken ? gt("Room id already exists") : gt("Add room")}
+              </Button>
+            </div>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection id="hq-tasks" title={gt("Tasks")}>
@@ -800,7 +1076,14 @@ export function HqRegistrySettingsPanel() {
               size="xs"
               variant="secondary"
               onClick={() =>
-                save({ agents: [], rooms: [], tasks: [], contexts: [], internalMessages: [] })
+                save({
+                  agents: [],
+                  rooms: [],
+                  membershipRequests: [],
+                  tasks: [],
+                  contexts: [],
+                  internalMessages: [],
+                })
               }
             >
               {gt("Reset")}
