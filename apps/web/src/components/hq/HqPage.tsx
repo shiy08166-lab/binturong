@@ -30,6 +30,9 @@ import { Textarea } from "../ui/textarea";
 import { useHqRoomSession } from "./HqRoomSession";
 
 const MESSAGE_LABEL = msg("Write a message");
+const OFFLINE_COMPOSER_PLACEHOLDER = msg(
+  "Connection interrupted. Sending is paused until the room is live again.",
+);
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
@@ -248,7 +251,11 @@ function HqConversation({
   onDraftChange: (next: string) => void;
   onResync: () => void;
 }) {
-  const { timeline, projection, health, recovery } = useHqRoomSession(environmentId, room, agents);
+  const { timeline, projection, health, recovery, recoverySnapshot } = useHqRoomSession(
+    environmentId,
+    room,
+    agents,
+  );
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -256,6 +263,12 @@ function HqConversation({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastMessage = timeline.at(-1);
+  // C4: an offline or unavailable room must not pretend to accept messages. Cached snapshots keep
+  // sending enabled because dispatch targets the live thread, not the stale copy on screen.
+  const sendBlocked =
+    health.kind === "offline" ||
+    recoverySnapshot.phase === "offline" ||
+    recoverySnapshot.phase === "unavailable";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the DOM viewport with the newest native message.
   useEffect(() => {
@@ -266,7 +279,7 @@ function HqConversation({
 
   async function sendMessage() {
     const text = draft.trim();
-    if (!text || !environmentId || sending) return;
+    if (!text || !environmentId || sending || sendBlocked) return;
     setSending(true);
     setSendError(null);
     try {
@@ -367,11 +380,11 @@ function HqConversation({
           <Textarea
             ref={inputRef}
             aria-label={m(MESSAGE_LABEL)}
-            placeholder={m(MESSAGE_LABEL)}
+            placeholder={m(sendBlocked ? OFFLINE_COMPOSER_PLACEHOLDER : MESSAGE_LABEL)}
             value={draft}
             rows={1}
             className="max-h-36 min-h-10 flex-1 resize-none"
-            disabled={!environmentId || sending}
+            disabled={!environmentId || sending || sendBlocked}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -380,7 +393,10 @@ function HqConversation({
               }
             }}
           />
-          <Button type="submit" disabled={!draft.trim() || !environmentId || sending}>
+          <Button
+            type="submit"
+            disabled={!draft.trim() || !environmentId || sending || sendBlocked}
+          >
             <Send />
             <T>Send</T>
           </Button>

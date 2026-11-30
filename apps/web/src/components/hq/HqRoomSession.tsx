@@ -2,7 +2,12 @@ import type { EnvironmentId, OrchestrationV2ThreadProjection } from "@t3tools/co
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 
 import { hqRoomHealth, toHqTimeline, type HqHealth, type HqTimelineEntry } from "../../hq/model";
-import { hqRecoveryBanner, hqRoomRecovery, type HqRecoveryBanner } from "../../hq/recovery";
+import {
+  hqRecoveryBanner,
+  hqRoomRecovery,
+  type HqRecoveryBanner,
+  type HqRecoverySnapshot,
+} from "../../hq/recovery";
 import type { HqAgent, HqRoom } from "../../hq/registry";
 import { useEnvironmentThread } from "../../state/threads";
 
@@ -13,6 +18,8 @@ export interface HqRoomSession {
   readonly health: HqHealth;
   /** Freshness of this room, and whether the user should refetch it. */
   readonly recovery: HqRecoveryBanner;
+  /** Machine-readable freshness: the composer reads the phase to block sending offline. */
+  readonly recoverySnapshot: HqRecoverySnapshot;
 }
 
 /**
@@ -45,13 +52,13 @@ export function useHqRoomSession(
       : undefined,
   );
 
-  const recovery = hqRecoveryBanner(
-    hqRoomRecovery({
-      status: connection.status,
-      hasConnectionError: connection.error._tag === "Some",
-      historyError: connection.history.error,
-    }),
-  );
+  const recoveryInput = {
+    status: connection.status,
+    hasConnectionError: connection.error._tag === "Some",
+    historyError: connection.history.error,
+  };
+  const recoverySnapshot = hqRoomRecovery(recoveryInput);
+  const recovery = hqRecoveryBanner(recoverySnapshot);
 
-  return { connection, projection, timeline, health, recovery };
+  return { connection, projection, timeline, health, recovery, recoverySnapshot };
 }
