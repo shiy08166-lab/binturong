@@ -183,3 +183,61 @@ export const EMPTY_HQ_REGISTRY: HqRegistry = {
   contexts: [],
   internalMessages: [],
 };
+
+/**
+ * Record a pending invitation into one group room; anything pointless is dropped:
+ * non-groups, unknown invitees, existing members, duplicate pending requests.
+ * Requester rules: "user" invites anyone; a contact invites others only as a
+ * member, and may always ask to join itself (`agentKey === requestedBy`).
+ */
+export function hqRegistryRequestRoomMembership(
+  registry: HqRegistry,
+  request: HqMembershipRequestSetting,
+): HqRegistry {
+  const room = registry.rooms.find((candidate) => candidate.id === request.roomId);
+  if (!room || room.kind !== "group") return registry;
+  if (!registry.agents.some((agent) => agent.key === request.agentKey)) return registry;
+  if (room.memberKeys.includes(request.agentKey)) return registry;
+  if (request.requestedBy !== "user") {
+    if (!registry.agents.some((agent) => agent.key === request.requestedBy)) return registry;
+    const selfJoin = request.requestedBy === request.agentKey;
+    if (!selfJoin && !room.memberKeys.includes(request.requestedBy)) return registry;
+  }
+  const waiting = registry.membershipRequests.some(
+    (candidate) =>
+      candidate.state === "pending" &&
+      candidate.roomId === request.roomId &&
+      candidate.agentKey === request.agentKey,
+  );
+  if (waiting) return registry;
+  return { ...registry, membershipRequests: [...registry.membershipRequests, request] };
+}
+
+/**
+ * Settle one pending invitation. Approving adds the contact to the room's members;
+ * rejecting leaves the room untouched. A decided request can never be settled again.
+ */
+export function hqRegistryDecideRoomMembership(
+  registry: HqRegistry,
+  requestId: string,
+  state: Exclude<HqMembershipRequestState, "pending">,
+): HqRegistry {
+  const request = registry.membershipRequests.find((candidate) => candidate.id === requestId);
+  if (!request || request.state !== "pending") return registry;
+  return {
+    ...registry,
+    membershipRequests: registry.membershipRequests.map((candidate) =>
+      candidate.id === requestId ? { ...candidate, state } : candidate,
+    ),
+    rooms:
+      state === "approved"
+        ? registry.rooms.map((room) =>
+            room.id === request.roomId &&
+            room.kind === "group" &&
+            !room.memberKeys.includes(request.agentKey)
+              ? { ...room, memberKeys: [...room.memberKeys, request.agentKey] }
+              : room,
+          )
+        : registry.rooms,
+  };
+}

@@ -1,0 +1,86 @@
+import {
+  ExecutionEnvironmentDescriptor,
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { Tool, Toolkit } from "effect/ai";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Settings from "../../../serverSettings.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    Settings.ServerSettingsService,
+    ThreadCommandExecutor.ThreadCommandExecutor,
+    SecureRandom.SecureRandom,
+  ],
+};
+
+const HqSeatSummary = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  seatThreadId: Schema.String,
+  isCaller: Schema.Boolean,
+});
+
+const HqRoomSummary = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["group", "direct"]),
+  name: Schema.String,
+  memberKeys: Schema.Array(Schema.String),
+});
+
+const HqRequestSummary = Schema.Struct({
+  id: Schema.String,
+  roomId: Schema.String,
+  agentKey: Schema.String,
+  requestedBy: Schema.String,
+  state: Schema.Literals(["pending", "approved", "rejected"]),
+});
+
+const HqReadTool = Tool.make("t3_hq_read", {
+  ...shared,
+  description:
+    "Read the HQ contact layer of this server: the four persistent agent identities, the rooms they are members of, and the membership requests waiting for the user. Call this before requesting to join a room.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+  success: Schema.Struct({
+    environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
+    callerSeat: Schema.optionalKey(HqSeatSummary),
+    agents: Schema.Array(HqSeatSummary),
+    rooms: Schema.Array(HqRoomSummary),
+    membershipRequests: Schema.Array(HqRequestSummary),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const HqMembershipRequestTool = Tool.make("t3_hq_membership_request", {
+  ...shared,
+  description:
+    "As an HQ seat, ask to join one of this server's HQ group rooms. The request is recorded as pending; a human approves or rejects it in the HQ settings page. Only works from a live seat thread whose seat thread id is registered in HQ, and only for the caller's own membership. Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    roomId: Schema.String.annotate({
+      description: "The HQ group room to request membership in.",
+    }),
+    note: Schema.optionalKey(
+      Schema.String.annotate({ description: "Short reason shown to the human reviewer." }),
+    ),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    roomId: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
+    pendingCount: Schema.optionalKey(Schema.Number),
+  }),
+}).annotate(Tool.Destructive, true);
+
+export const HqToolkit = Toolkit.make(HqReadTool, HqMembershipRequestTool);
