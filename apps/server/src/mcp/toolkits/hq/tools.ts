@@ -35,6 +35,8 @@ const HqRoomSummary = Schema.Struct({
   kind: Schema.Literals(["group", "direct"]),
   name: Schema.String,
   memberKeys: Schema.Array(Schema.String),
+  // The caller's standing in this room; omitted for direct rooms and rooms the caller is not in.
+  callerRole: Schema.optionalKey(Schema.Literals(["owner", "member", "observer"])),
 });
 
 const HqRequestSummary = Schema.Struct({

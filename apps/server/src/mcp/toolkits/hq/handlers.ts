@@ -1,7 +1,9 @@
 import {
   hqRegistryRequestRoomMembership,
+  hqRoomRole,
   OrchestratorMcpFailure,
   type HqRegistry,
+  type HqRoomRole,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -58,12 +60,16 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           seatThreadId: String(agent.seatThreadId),
           isCaller: caller !== undefined && agent.key === caller.key,
         })),
-        rooms: registry.rooms.map((room) => ({
-          id: room.id,
-          kind: room.kind,
-          name: room.name,
-          memberKeys: room.kind === "group" ? room.memberKeys : [room.agentKey],
-        })),
+        rooms: registry.rooms.map((room) => {
+          const callerRole = caller === undefined ? null : hqRoomRole(room, caller.key);
+          return {
+            id: room.id,
+            kind: room.kind,
+            name: room.name,
+            memberKeys: room.kind === "group" ? room.memberKeys : [room.agentKey],
+            ...(callerRole === null ? {} : { callerRole: callerRole as HqRoomRole }),
+          };
+        }),
         membershipRequests: registry.membershipRequests.map((request) => ({
           id: request.id,
           roomId: request.roomId,

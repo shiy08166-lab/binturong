@@ -122,7 +122,9 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     return true;
   });
   if (resolvedRooms.length === 0) return BUILT_IN;
-  const normalizedRooms = normalizeHqRoomParents(resolvedRooms);
+  const normalizedRooms = normalizeHqRoomParents(resolvedRooms).map((room) =>
+    cleanGroupRoles(room, agentKeys),
+  );
   const roomIds = new Set(normalizedRooms.map((room) => room.id));
   // A task whose room is gone has nowhere to be discussed, so it is not part of the view.
   const tasks = (saved?.tasks ?? []).filter((task) => roomIds.has(task.roomId));
@@ -185,6 +187,24 @@ function withoutParent(room: HqRoom): HqRoom {
   if (room.parentRoomId === undefined) return room;
   const { parentRoomId: _dropped, ...rest } = room;
   return rest as HqRoom;
+}
+
+/**
+ * Drop role references that no longer resolve: observers naming deleted
+ * contacts or full members, and an owner naming a deleted contact. Empty
+ * role lists are dropped entirely so saved registries stay sparse.
+ */
+function cleanGroupRoles(room: HqRoom, agentKeys: ReadonlySet<string>): HqRoom {
+  if (room.kind !== "group") return room;
+  const { ownerKey, observerKeys, ...rest } = room;
+  const members = new Set(rest.memberKeys);
+  const observers = (observerKeys ?? []).filter((key) => agentKeys.has(key) && !members.has(key));
+  const owner = ownerKey !== undefined && agentKeys.has(ownerKey) ? ownerKey : undefined;
+  return {
+    ...rest,
+    ...(owner === undefined ? {} : { ownerKey: owner }),
+    ...(observers.length === 0 ? {} : { observerKeys: observers }),
+  };
 }
 
 /** Depth-first room order (roots first, then their children), with depth for indentation. */
@@ -401,11 +421,18 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
     agents: registry.agents.filter((agent) => agent.key !== key),
     rooms: registry.rooms
       .filter((room) => room.kind !== "direct" || room.agentKey !== key)
-      .map((room) =>
-        room.kind === "group"
-          ? { ...room, memberKeys: room.memberKeys.filter((memberKey) => memberKey !== key) }
-          : room,
-      ),
+      .map((room) => {
+        if (room.kind !== "group") return room;
+        const { ownerKey, observerKeys, ...rest } = room;
+        const observers = (observerKeys ?? []).filter((observerKey) => observerKey !== key);
+        const owner = ownerKey === key ? undefined : ownerKey;
+        return {
+          ...rest,
+          memberKeys: rest.memberKeys.filter((memberKey) => memberKey !== key),
+          ...(owner === undefined ? {} : { ownerKey: owner }),
+          ...(observers.length === 0 ? {} : { observerKeys: observers }),
+        };
+      }),
     tasks: registry.tasks.map((task) => {
       if (task.agentKey !== key) return task;
       const { agentKey: _dropped, ...rest } = task;
@@ -455,7 +482,10 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
 export {
   hqRegistryDecideRoomMembership,
   hqRegistryRequestRoomMembership,
+  hqRoomCanDispatch,
+  hqRoomRole,
 } from "@t3tools/contracts";
+export type { HqRoomRole } from "@t3tools/contracts";
 
 /** Every membership request of one room, pending ones first so approvals stay on top. */
 export function hqMembershipRequestsForRoom(

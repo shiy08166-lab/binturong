@@ -32,8 +32,10 @@ import {
   hqTasksForRoom,
   hqRegistryUpsertAgent,
   hqRegistryUpsertRoom,
+  hqRoomCanDispatch,
   hqRoomDescendantIds,
   hqRoomParentOptions,
+  hqRoomRole,
   hqRoomTree,
   normalizeHqRoomParents,
   resolveHqRegistry,
@@ -941,5 +943,93 @@ describe("HQ seat-initiated membership", () => {
     expect(resolveHqRegistry(saved).tasks[0]?.createdBy).toBe("claude");
     // The task outlives its creator; only the label falls back to the raw key.
     expect(hqRegistryRemoveAgent(seated, "claude").tasks[0]?.createdBy).toBe("claude");
+  });
+});
+
+describe("HQ room roles", () => {
+  const ownedRoom: Extract<HqRoom, { kind: "group" }> = {
+    id: "owned",
+    name: "owned room",
+    threadId: HQ_GROUP_ROOM.threadId,
+    kind: "group",
+    memberKeys: ["dsh"],
+    ownerKey: "claude",
+    observerKeys: ["codex"],
+  };
+
+  it("ranks owner over member over observer and leaves direct rooms without roles", () => {
+    expect(hqRoomRole(ownedRoom, "claude")).toBe("owner");
+    expect(hqRoomRole(ownedRoom, "dsh")).toBe("member");
+    expect(hqRoomRole(ownedRoom, "codex")).toBe("observer");
+    const double: Extract<HqRoom, { kind: "group" }> = {
+      ...ownedRoom,
+      memberKeys: ["dsh", "codex"],
+    };
+    expect(hqRoomRole(double, "codex")).toBe("member");
+    expect(hqRoomRole(ownedRoom, "opencode")).toBeNull();
+    expect(hqRoomRole(HQ_GROUP_ROOM.kind === "direct" ? HQ_GROUP_ROOM : HQ_ROOMS[1]!, "dsh")).toBe(
+      null,
+    );
+  });
+
+  it("lets everyone dispatch except observers", () => {
+    expect(hqRoomCanDispatch(ownedRoom, "claude")).toBe(true);
+    expect(hqRoomCanDispatch(ownedRoom, "dsh")).toBe(true);
+    expect(hqRoomCanDispatch(ownedRoom, "codex")).toBe(false);
+    expect(hqRoomCanDispatch(ownedRoom, "opencode")).toBe(true);
+  });
+
+  it("cleans stale role references while resolving a saved registry", () => {
+    const saved = {
+      agents: [...HQ_AGENTS],
+      rooms: [
+        { ...ownedRoom, ownerKey: "ghost", observerKeys: ["ghost", "dsh", "codex"] },
+      ] as HqRoom[],
+      membershipRequests: [],
+      tasks: [],
+      contexts: [],
+      internalMessages: [],
+    };
+    const resolved = resolveHqRegistry(saved).rooms.find((room) => room.id === "owned");
+    if (resolved?.kind !== "group") throw new Error("expected the group room back");
+    // A dangling owner falls back to user ownership; ghost observers and
+    // observers who are already members disappear; codex stays observer.
+    expect(resolved.ownerKey).toBeUndefined();
+    expect(resolved.observerKeys).toEqual(["codex"]);
+    const emptyRoles: Extract<HqRoom, { kind: "group" }> = {
+      id: "bare",
+      name: "bare",
+      threadId: HQ_GROUP_ROOM.threadId,
+      kind: "group",
+      memberKeys: ["dsh"],
+    };
+    const bare = resolveHqRegistry({
+      ...saved,
+      rooms: [emptyRoles as HqRoom],
+    }).rooms.find((room) => room.id === "bare");
+    expect(bare?.kind === "group" ? bare.observerKeys : []).toBeUndefined();
+    expect(bare?.kind === "group" ? bare.ownerKey : []).toBeUndefined();
+  });
+
+  it("strips a removed contact from member, owner and observer slots", () => {
+    const registry = hqRegistryToEditable({
+      agents: [...HQ_AGENTS],
+      rooms: [ownedRoom as HqRoom],
+      membershipRequests: [],
+      tasks: [],
+      contexts: [],
+      internalMessages: [],
+    });
+    const withoutClaude = hqRegistryRemoveAgent(registry, "claude");
+    const room = withoutClaude.rooms.find((entry) => entry.id === "owned");
+    if (room?.kind !== "group") throw new Error("expected the group room back");
+    expect(room.ownerKey).toBeUndefined();
+    expect(room.memberKeys).toEqual(["dsh"]);
+    expect(room.observerKeys).toEqual(["codex"]);
+    const withoutCodex = hqRegistryRemoveAgent(registry, "codex");
+    const codexRoom = withoutCodex.rooms.find((entry) => entry.id === "owned");
+    if (codexRoom?.kind !== "group") throw new Error("expected the group room back");
+    expect(codexRoom.ownerKey).toBe("claude");
+    expect(codexRoom.observerKeys).toBeUndefined();
   });
 });

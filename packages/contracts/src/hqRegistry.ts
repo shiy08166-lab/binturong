@@ -50,6 +50,10 @@ export const HqRoomSetting = Schema.Union([
     ...HqRoomBase,
     kind: Schema.Literal("group"),
     memberKeys: Schema.Array(TrimmedNonEmptyString),
+    /** The room's owner; omitted means user-owned. Decides invitations in a future step. */
+    ownerKey: Schema.optionalKey(TrimmedNonEmptyString),
+    /** Read-only members: they see the timeline but cannot dispatch. Omitted means none. */
+    observerKeys: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   }),
   Schema.Struct({
     ...HqRoomBase,
@@ -240,4 +244,27 @@ export function hqRegistryDecideRoomMembership(
           )
         : registry.rooms,
   };
+}
+
+/** One contact's standing in a group room; direct rooms have no role ladder. */
+export type HqRoomRole = "owner" | "member" | "observer";
+
+/**
+ * The role of one contact in one room. Owner wins over member, member wins over
+ * observer, and a contact listed nowhere is simply not part of the group.
+ */
+export function hqRoomRole(room: HqRoomSetting, agentKey: string): HqRoomRole | null {
+  if (room.kind !== "group") return null;
+  if (room.ownerKey === agentKey) return "owner";
+  if (room.memberKeys.includes(agentKey)) return "member";
+  if (room.observerKeys?.includes(agentKey)) return "observer";
+  return null;
+}
+
+/**
+ * Whether a contact may dispatch into the room. Observers see the conversation
+ * but cannot speak; everyone else (owner, member, the user) can.
+ */
+export function hqRoomCanDispatch(room: HqRoomSetting, agentKey: string): boolean {
+  return hqRoomRole(room, agentKey) !== "observer";
 }

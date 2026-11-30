@@ -51,6 +51,8 @@ const baseRegistry: HqRegistry = {
       name: "Group One",
       threadId: ThreadId.make("mcp:room-g1"),
       memberKeys: ["dsh"],
+      ownerKey: "dsh",
+      observerKeys: ["claude"],
     },
   ],
   membershipRequests: [],
@@ -120,8 +122,27 @@ it.effect("read reports the caller seat and every identity, room and pending req
           { key: "dsh", isCaller: true },
           { key: "claude", isCaller: false },
         ],
-        rooms: [{ id: "g1", kind: "group", memberKeys: ["dsh"] }],
+        rooms: [{ id: "g1", kind: "group", memberKeys: ["dsh"], callerRole: "owner" }],
         membershipRequests: [],
+      });
+    }).pipe(provideHq(layer));
+  }),
+);
+
+it.effect("read reports an observer caller its read-only role", () =>
+  Effect.gen(function* () {
+    const { layer } = makeLayer(baseRegistry, CLAUDE_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_read">>[1]) =>
+        toolkit.handle("t3_hq_read", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(yield* call({ environmentId })).toMatchObject({
+        callerSeat: { key: "claude", isCaller: true },
+        rooms: [{ id: "g1", callerRole: "observer" }],
       });
     }).pipe(provideHq(layer));
   }),

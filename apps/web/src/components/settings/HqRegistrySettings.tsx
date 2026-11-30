@@ -28,6 +28,7 @@ import {
   hqRegistryUpsertAgent,
   hqRegistryUpsertRoom,
   hqRoomParentOptions,
+  hqRoomRole,
   hqRoomTree,
 } from "../../hq/registry";
 import type {
@@ -399,8 +400,15 @@ export function HqRegistrySettingsPanel() {
           const invitePickKey = invitePick[room.id] ?? "";
           const memberNames =
             room.kind === "group"
-              ? room.memberKeys
-                  .map((key) => registry.agents.find((agent) => agent.key === key)?.name ?? key)
+              ? [...room.memberKeys, ...(room.observerKeys ?? [])]
+                  .map((key) => {
+                    const agent = registry.agents.find((candidate) => candidate.key === key);
+                    const name = agent?.name ?? key;
+                    const role = hqRoomRole(room, key);
+                    if (role === "owner") return name + " (" + gt("Owner") + ")";
+                    if (role === "observer") return name + " (" + gt("Observer") + ")";
+                    return name;
+                  })
                   .join(", ")
               : "";
           return (
