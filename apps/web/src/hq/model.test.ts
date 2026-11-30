@@ -839,3 +839,107 @@ describe("HQ membership approval", () => {
     expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
 });
+
+describe("HQ seat-initiated membership", () => {
+  const registry = hqRegistryToEditable(null);
+  const subroom: Extract<HqRoom, { kind: "group" }> = {
+    id: "sub",
+    name: "子群",
+    threadId: HQ_GROUP_ROOM.threadId,
+    parentRoomId: "group",
+    kind: "group",
+    memberKeys: ["dsh"],
+  };
+  const request = (
+    id: string,
+    roomId: string,
+    agentKey: string,
+    requestedBy: string,
+  ): HqMembershipRequest => ({ id, roomId, agentKey, requestedBy, state: "pending", ts: 1000 });
+
+  it("lets a member invite others into the room", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    // dsh is a member of sub and invites claude on its own.
+    const invited = hqRegistryRequestRoomMembership(
+      withRoom,
+      request("r1", "sub", "claude", "dsh"),
+    );
+    expect(invited.membershipRequests[0]).toMatchObject({
+      agentKey: "claude",
+      requestedBy: "dsh",
+      state: "pending",
+    });
+  });
+
+  it("lets a contact ask to join a room it is not a member of", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    const joined = hqRegistryRequestRoomMembership(
+      withRoom,
+      request("r1", "sub", "codex", "codex"),
+    );
+    expect(joined.membershipRequests[0]).toMatchObject({ agentKey: "codex", state: "pending" });
+    const approved = hqRegistryDecideRoomMembership(joined, "r1", "approved");
+    const sub = approved.rooms.find((room) => room.id === "sub");
+    expect(sub?.kind === "group" ? sub.memberKeys : []).toEqual(["dsh", "codex"]);
+  });
+
+  it("rejects invitations raised by contacts that are not members and not the invitee", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    // codex is not a member of sub, so it cannot invite claude there.
+    expect(hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude", "codex"))).toBe(
+      withRoom,
+    );
+    // an unknown requester key is dropped the same way
+    expect(hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude", "ghost"))).toBe(
+      withRoom,
+    );
+    expect(withRoom.membershipRequests).toHaveLength(0);
+  });
+
+  it("drops a request whose raising seat was removed, keeping others", () => {
+    const withRoom = hqRegistryUpsertRoom(registry, subroom);
+    // dsh (member) invites claude; claude is approved, then invites codex.
+    const claudeIn = hqRegistryDecideRoomMembership(
+      hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude", "dsh")),
+      "r1",
+      "approved",
+    );
+    const both = hqRegistryRequestRoomMembership(claudeIn, request("r2", "sub", "codex", "claude"));
+    expect(both.membershipRequests.map((entry) => entry.id)).toEqual(["r1", "r2"]);
+    // Removing claude kills r1 (invitee gone) and r2 (its pending requester gone).
+    const withoutClaude = hqRegistryRemoveAgent(both, "claude");
+    expect(withoutClaude.membershipRequests).toHaveLength(0);
+    // …and the resolver hides the stale pair too when a saved copy still carries it.
+    const saved = {
+      agents: both.agents.filter((agent) => agent.key !== "claude"),
+      rooms: both.rooms,
+      membershipRequests: both.membershipRequests,
+      tasks: [],
+      contexts: [],
+      internalMessages: [],
+    };
+    expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
+  });
+
+  it("keeps a task's seat creator through the round-trip", () => {
+    const seated = hqRegistryUpsertTask(registry, {
+      id: "t1",
+      title: "seat task",
+      roomId: "group",
+      status: "proposed",
+      createdBy: "claude",
+    });
+    expect(seated.tasks[0]?.createdBy).toBe("claude");
+    const saved = {
+      agents: seated.agents,
+      rooms: seated.rooms,
+      membershipRequests: seated.membershipRequests,
+      tasks: seated.tasks,
+      contexts: [],
+      internalMessages: [],
+    };
+    expect(resolveHqRegistry(saved).tasks[0]?.createdBy).toBe("claude");
+    // The task outlives its creator; only the label falls back to the raw key.
+    expect(hqRegistryRemoveAgent(seated, "claude").tasks[0]?.createdBy).toBe("claude");
+  });
+});

@@ -102,6 +102,8 @@ export const HqTaskSetting = Schema.Struct({
   /** Omitted means the room itself owns the task, e.g. a group task. */
   agentKey: Schema.optionalKey(TrimmedNonEmptyString),
   status: HqTaskStatus,
+  /** Who created the task; omitted means the user. An agent key means a seat self-assigned it. */
+  createdBy: Schema.optionalKey(TrimmedNonEmptyString),
   /** Instance this branch is executed by; omitted means not dispatched yet. */
   parentContextId: Schema.optionalKey(TrimmedNonEmptyString),
   /** Branch name; free-form so HQ never guesses git state. */

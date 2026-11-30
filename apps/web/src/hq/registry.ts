@@ -140,9 +140,13 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
       contextIds.has(message.fromContextId) &&
       (message.toContextId === undefined || contextIds.has(message.toContextId)),
   );
-  // An invitation naming a deleted room or contact has nobody left to decide it.
+  // An invitation naming a deleted room or contact has nobody left to decide it;
+  // a request raised by a deleted seat (not the user) is orphaned the same way.
   const membershipRequests = (saved?.membershipRequests ?? []).filter(
-    (request) => roomIds.has(request.roomId) && agentKeys.has(request.agentKey),
+    (request) =>
+      roomIds.has(request.roomId) &&
+      agentKeys.has(request.agentKey) &&
+      (request.requestedBy === "user" || agentKeys.has(request.requestedBy)),
   );
   return {
     agents: resolvedAgents,
@@ -411,7 +415,10 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
     // The internal bus belongs to the identity, so removing the identity drains it.
     internalMessages: registry.internalMessages.filter((message) => message.agentKey !== key),
     // Invitations naming the removed contact have nobody left to decide them.
-    membershipRequests: registry.membershipRequests.filter((request) => request.agentKey !== key),
+    membershipRequests: registry.membershipRequests.filter(
+      (request) =>
+        request.agentKey !== key && !(request.state === "pending" && request.requestedBy === key),
+    ),
   };
 }
 
@@ -444,9 +451,10 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
 }
 
 /**
- * Record an invitation into one group room. Members only change when the user approves,
- * so the request lands as pending and duplicate or pointless requests are dropped:
- * inviting a member, an unknown contact, or into a room that is not a group.
+ * Record a pending invitation into one group room; anything pointless is dropped:
+ * non-groups, unknown invitees, existing members, duplicate pending requests.
+ * Requester rules: "user" invites anyone; a contact invites others only as a
+ * member, and may always ask to join itself (`agentKey === requestedBy`).
  */
 export function hqRegistryRequestRoomMembership(
   registry: HqRegistry,
@@ -456,6 +464,11 @@ export function hqRegistryRequestRoomMembership(
   if (!room || room.kind !== "group") return registry;
   if (!registry.agents.some((agent) => agent.key === request.agentKey)) return registry;
   if (room.memberKeys.includes(request.agentKey)) return registry;
+  if (request.requestedBy !== "user") {
+    if (!registry.agents.some((agent) => agent.key === request.requestedBy)) return registry;
+    const selfJoin = request.requestedBy === request.agentKey;
+    if (!selfJoin && !room.memberKeys.includes(request.requestedBy)) return registry;
+  }
   const waiting = registry.membershipRequests.some(
     (candidate) =>
       candidate.state === "pending" &&

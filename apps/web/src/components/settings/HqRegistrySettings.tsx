@@ -667,6 +667,11 @@ export function HqRegistrySettingsPanel() {
             const roomName =
               registry.rooms.find((candidate) => candidate.id === task.roomId)?.name ?? task.roomId;
             const agentName = registry.agents.find((agent) => agent.key === task.agentKey)?.name;
+            const creator =
+              task.createdBy === undefined || task.createdBy === "user"
+                ? undefined
+                : (registry.agents.find((agent) => agent.key === task.createdBy)?.name ??
+                  task.createdBy);
             return (
               <SettingsRow
                 key={task.id}
@@ -674,7 +679,8 @@ export function HqRegistrySettingsPanel() {
                 description={
                   roomName +
                   (agentName ? " · " + agentName : " · " + gt("Room only")) +
-                  (task.branch ? " · " + task.branch : "")
+                  (task.branch ? " · " + task.branch : "") +
+                  (creator ? " · " + gt("raised by") + " " + creator : "")
                 }
                 control={
                   <div className="flex items-center gap-2">
