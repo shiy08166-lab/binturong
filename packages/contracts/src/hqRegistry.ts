@@ -165,6 +165,30 @@ export const HqInternalMessageSetting = Schema.Struct({
 });
 export type HqInternalMessageSetting = typeof HqInternalMessageSetting.Type;
 
+/**
+ * Registry-side event ledger for one room: dispatches, approvals, completions and
+ * disconnects with a monotonic per-room sequence. Room chatter itself stays in the
+ * native thread (it is the source of truth); an event only points at it via
+ * `payloadRef` and never copies the payload.
+ */
+export const HqEventKind = Schema.Literals(["dispatch", "approval", "completion", "disconnect"]);
+export type HqEventKind = typeof HqEventKind.Type;
+
+export const HqEventSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  roomId: TrimmedNonEmptyString,
+  /** Monotonic per-room sequence assigned by the append helper, starting at 1. */
+  seq: Schema.Number,
+  kind: HqEventKind,
+  /** A contact key, or "user" for human actions. */
+  actorId: TrimmedNonEmptyString,
+  /** Reference into the native thread or task store; never an inlined payload. */
+  payloadRef: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Server-stamped epoch milliseconds. */
+  at: Schema.Number,
+});
+export type HqEventSetting = typeof HqEventSetting.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
@@ -176,7 +200,9 @@ export const HqRegistry = Schema.Struct({
   internalMessages: Schema.Array(HqInternalMessageSetting).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  events: Schema.Array(HqEventSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
+
 export type HqRegistry = typeof HqRegistry.Type;
 
 export const EMPTY_HQ_REGISTRY: HqRegistry = {
@@ -186,8 +212,46 @@ export const EMPTY_HQ_REGISTRY: HqRegistry = {
   tasks: [],
   contexts: [],
   internalMessages: [],
+  events: [],
 };
 
+/**
+ * Append one event to a room's ledger. The room must exist and the actor must be
+ * "user" or a known contact; the incoming `seq` is ignored and reassigned as the
+ * room's next monotonic value, so callers cannot create gaps or duplicates.
+ */
+export function hqRegistryAppendEvent(
+  registry: HqRegistry,
+  event: Omit<HqEventSetting, "seq"> & { seq?: number },
+): HqRegistry {
+  const room = registry.rooms.find((candidate) => candidate.id === event.roomId);
+  if (!room) return registry;
+  if (event.actorId !== "user" && !registry.agents.some((agent) => agent.key === event.actorId)) {
+    return registry;
+  }
+  const nextSeq =
+    registry.events.reduce((max, candidate) => {
+      if (candidate.roomId !== event.roomId) return max;
+      return Math.max(max, candidate.seq);
+    }, 0) + 1;
+  const { seq: _ignored, ...rest } = event;
+  return { ...registry, events: [...registry.events, { ...rest, seq: nextSeq }] };
+}
+
+/** All events of one room in ascending sequence order. */
+export function hqEventsForRoom(events: ReadonlyArray<HqEventSetting>, roomId: string) {
+  return events
+    .filter((event) => event.roomId === roomId)
+    .sort((left, right) => left.seq - right.seq);
+}
+
+/** Highest sequence stamped inside one room, or 0 when the room has no events. */
+export function hqRoomLatestSeq(events: ReadonlyArray<HqEventSetting>, roomId: string): number {
+  return events.reduce(
+    (max, event) => (event.roomId === roomId ? Math.max(max, event.seq) : max),
+    0,
+  );
+}
 /**
  * Record a pending invitation into one group room; anything pointless is dropped:
  * non-groups, unknown invitees, existing members, duplicate pending requests.

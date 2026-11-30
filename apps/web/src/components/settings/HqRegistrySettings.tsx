@@ -1129,6 +1129,7 @@ export function HqRegistrySettingsPanel() {
                   tasks: [],
                   contexts: [],
                   internalMessages: [],
+                  events: [],
                 })
               }
             >

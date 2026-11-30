@@ -26,6 +26,7 @@ export type HqTask = HqTaskSetting;
 export type HqContext = HqRegistry["contexts"][number];
 export type HqInternalMessage = HqRegistry["internalMessages"][number];
 export type HqMembershipRequest = HqRegistry["membershipRequests"][number];
+export type HqEvent = HqRegistry["events"][number];
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
@@ -34,6 +35,7 @@ export interface HqRegistryView {
   readonly tasks: readonly HqTask[];
   readonly contexts: readonly HqContext[];
   readonly internalMessages: readonly HqInternalMessage[];
+  readonly events: readonly HqEvent[];
 }
 
 /**
@@ -101,6 +103,7 @@ const BUILT_IN: HqRegistryView = {
   tasks: [],
   contexts: [],
   internalMessages: [],
+  events: [],
 };
 
 /**
@@ -150,6 +153,11 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
       agentKeys.has(request.agentKey) &&
       (request.requestedBy === "user" || agentKeys.has(request.requestedBy)),
   );
+  // Events pointing at a deleted room, or stamped by a deleted contact, are dropped.
+  const events = (saved?.events ?? []).filter(
+    (event) =>
+      roomIds.has(event.roomId) && (event.actorId === "user" || agentKeys.has(event.actorId)),
+  );
   return {
     agents: resolvedAgents,
     rooms: normalizedRooms,
@@ -157,6 +165,7 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     tasks,
     contexts,
     internalMessages,
+    events,
   };
 }
 
@@ -398,6 +407,7 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     tasks: view.tasks.map((task) => ({ ...task })),
     contexts: view.contexts.map((context) => ({ ...context })),
     internalMessages: view.internalMessages.map((message) => ({ ...message })),
+    events: view.events.map((event) => ({ ...event })),
   };
 }
 
@@ -441,6 +451,7 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
     contexts: registry.contexts.filter((context) => context.agentKey !== key),
     // The internal bus belongs to the identity, so removing the identity drains it.
     internalMessages: registry.internalMessages.filter((message) => message.agentKey !== key),
+    events: registry.events.filter((event) => event.actorId !== key),
     // Invitations naming the removed contact have nobody left to decide them.
     membershipRequests: registry.membershipRequests.filter(
       (request) =>
@@ -474,18 +485,23 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
       return rest as HqContext;
     }),
     membershipRequests: registry.membershipRequests.filter((request) => request.roomId !== id),
+    events: registry.events.filter((event) => event.roomId !== id),
   };
 }
 
 // The membership mutations live in `@t3tools/contracts` so the server's HQ MCP toolkit and
 // this UI share one implementation; re-exported here for the existing call sites.
 export {
+  hqEventsForRoom,
+  hqRegistryAppendEvent,
   hqRegistryDecideRoomMembership,
   hqRegistryRequestRoomMembership,
+  hqRoomLatestSeq,
   hqRoomCanDispatch,
   hqRoomRole,
 } from "@t3tools/contracts";
 export type { HqRoomRole } from "@t3tools/contracts";
+export type { HqEventSetting } from "@t3tools/contracts";
 
 /** Every membership request of one room, pending ones first so approvals stay on top. */
 export function hqMembershipRequestsForRoom(

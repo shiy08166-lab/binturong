@@ -59,6 +59,7 @@ const baseRegistry: HqRegistry = {
   tasks: [],
   contexts: [],
   internalMessages: [],
+  events: [],
 };
 
 const makeLayer = (registry: HqRegistry, callerThread: ThreadId) => {

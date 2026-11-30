@@ -11,10 +11,12 @@ import {
   hqAgentTransport,
   hqAgentUsable,
   hqContextsForAgent,
+  hqEventsForRoom,
   hqContextsForRoom,
   hqInternalMessagesForAgent,
   hqMembershipRequestsForRoom,
   hqRegistryAddAgent,
+  hqRegistryAppendEvent,
   hqRegistryAppendInternalMessage,
   hqRegistryClearInternalMessages,
   hqRegistryDecideRoomMembership,
@@ -35,12 +37,14 @@ import {
   hqRoomCanDispatch,
   hqRoomDescendantIds,
   hqRoomParentOptions,
+  hqRoomLatestSeq,
   hqRoomRole,
   hqRoomTree,
   normalizeHqRoomParents,
   resolveHqRegistry,
   type HqAgent,
   type HqContext,
+  type HqEventSetting,
   type HqInternalMessage,
   type HqMembershipRequest,
   type HqRoom,
@@ -84,6 +88,7 @@ describe("HQ registry", () => {
         tasks: [],
         contexts: [],
         internalMessages: [],
+        events: [],
       },
     ]) {
       const resolved = resolveHqRegistry(saved);
@@ -119,6 +124,7 @@ describe("HQ registry", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     });
     expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
     expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
@@ -132,6 +138,7 @@ describe("HQ registry", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     });
     expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
     expect(resolved.rooms.length).toBeGreaterThan(0);
@@ -261,6 +268,7 @@ describe("HQ registry editing", () => {
         tasks: [],
         contexts: [],
         internalMessages: [],
+        events: [],
       }).rooms.map((room) => room.id),
     ).toEqual(HQ_ROOMS.map((room) => room.id));
   });
@@ -317,6 +325,7 @@ describe("HQ room tree", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
     expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
@@ -332,6 +341,7 @@ describe("HQ room tree", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     const nested = hqRegistrySetRoomParent(registry, "second", "root");
     expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
@@ -356,6 +366,7 @@ describe("HQ room tree", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     });
     const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
     expect(child?.depth).toBe(0);
@@ -504,6 +515,7 @@ describe("HQ task branches", () => {
       tasks: [task("ghost", "deleted-room", "proposed"), task("live", "group", "proposed")],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
   });
@@ -594,6 +606,7 @@ describe("HQ instances", () => {
         tasks: [],
         contexts: [],
         internalMessages: [],
+        events: [],
       }),
       { ...context("wip", "dsh", "running"), roomId: "group" },
     );
@@ -615,6 +628,7 @@ describe("HQ instances", () => {
         { ...context("ghost-room", "dsh", "idle"), roomId: "deleted" },
       ],
       internalMessages: [],
+      events: [],
     };
     expect(resolveHqRegistry(saved).contexts.map((entry) => entry.id)).toEqual(["fine"]);
   });
@@ -837,6 +851,7 @@ describe("HQ membership approval", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
@@ -919,6 +934,7 @@ describe("HQ seat-initiated membership", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
@@ -939,6 +955,7 @@ describe("HQ seat-initiated membership", () => {
       tasks: seated.tasks,
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     expect(resolveHqRegistry(saved).tasks[0]?.createdBy).toBe("claude");
     // The task outlives its creator; only the label falls back to the raw key.
@@ -989,6 +1006,7 @@ describe("HQ room roles", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     };
     const resolved = resolveHqRegistry(saved).rooms.find((room) => room.id === "owned");
     if (resolved?.kind !== "group") throw new Error("expected the group room back");
@@ -1019,6 +1037,7 @@ describe("HQ room roles", () => {
       tasks: [],
       contexts: [],
       internalMessages: [],
+      events: [],
     });
     const withoutClaude = hqRegistryRemoveAgent(registry, "claude");
     const room = withoutClaude.rooms.find((entry) => entry.id === "owned");
@@ -1031,5 +1050,128 @@ describe("HQ room roles", () => {
     if (codexRoom?.kind !== "group") throw new Error("expected the group room back");
     expect(codexRoom.ownerKey).toBe("claude");
     expect(codexRoom.observerKeys).toBeUndefined();
+  });
+});
+
+describe("HQ event ledger", () => {
+  const room = (): HqRegistry => hqRegistryToEditable(null);
+
+  function ledger(registry: HqRegistry): readonly HqEventSetting[] {
+    return registry.events;
+  }
+
+  it("assigns monotonic per-room sequences and ignores caller-provided seq", () => {
+    const base = room();
+    const stamped = hqRegistryAppendEvent(base, {
+      id: "e1",
+      roomId: HQ_GROUP_ROOM.id,
+      seq: 99,
+      kind: "dispatch",
+      actorId: "user",
+      payloadRef: "task:1",
+      at: 1000,
+    });
+    const second = hqRegistryAppendEvent(stamped, {
+      id: "e2",
+      roomId: HQ_GROUP_ROOM.id,
+      kind: "approval",
+      actorId: "dsh",
+      at: 2000,
+    });
+    const other = hqRegistryAppendEvent(second, {
+      id: "e3",
+      roomId: HQ_ROOMS[1]!.id,
+      kind: "completion",
+      actorId: "user",
+      at: 3000,
+    });
+    expect(hqEventsForRoom(ledger(other), HQ_GROUP_ROOM.id).map((event) => event.seq)).toEqual([
+      1, 2,
+    ]);
+    expect(hqEventsForRoom(ledger(other), HQ_ROOMS[1]!.id).map((event) => event.seq)).toEqual([1]);
+    expect(
+      hqRegistryAppendEvent(other, {
+        id: "e4",
+        roomId: HQ_GROUP_ROOM.id,
+        kind: "disconnect",
+        actorId: "user",
+        at: 4000,
+      }).events,
+    ).toHaveLength(4);
+    expect(hqRoomLatestSeq(ledger(other), HQ_GROUP_ROOM.id)).toBe(2);
+    expect(hqRoomLatestSeq(ledger(other), "nowhere")).toBe(0);
+  });
+
+  it("drops events for unknown rooms or actors", () => {
+    const base = room();
+    const ghostRoom = hqRegistryAppendEvent(base, {
+      id: "e1",
+      roomId: "ghost",
+      kind: "dispatch",
+      actorId: "user",
+      at: 1,
+    });
+    expect(ghostRoom).toBe(base);
+    const ghostActor = hqRegistryAppendEvent(base, {
+      id: "e2",
+      roomId: HQ_GROUP_ROOM.id,
+      kind: "dispatch",
+      actorId: "ghost",
+      at: 1,
+    });
+    expect(ghostActor).toBe(base);
+  });
+
+  it("cleans orphaned events while resolving and on cascading removals", () => {
+    const tempRoom: HqRoom = {
+      id: "temp",
+      name: "temp",
+      threadId: HQ_GROUP_ROOM.threadId,
+      kind: "group",
+      memberKeys: ["dsh"],
+    };
+    const seeded = hqRegistryAppendEvent(
+      hqRegistryAppendEvent(hqRegistryUpsertRoom(room(), tempRoom), {
+        id: "ok",
+        roomId: HQ_GROUP_ROOM.id,
+        kind: "dispatch",
+        actorId: "user",
+        at: 1,
+      }),
+      { id: "temp-ev", roomId: "temp", kind: "dispatch", actorId: "user", at: 2 },
+    );
+    const staleActor = hqRegistryAppendEvent(seeded, {
+      id: "stale-actor",
+      roomId: HQ_GROUP_ROOM.id,
+      kind: "dispatch",
+      actorId: "ghost",
+      at: 3,
+    });
+    expect(staleActor).toBe(seeded);
+
+    // Removing a room cascades to its ledger; resolve then has no orphans left.
+    const removedRoom = hqRegistryRemoveRoom(staleActor, "temp");
+    expect(removedRoom.events.map((event) => event.id)).toEqual(["ok"]);
+    const withDshEvent = hqRegistryAppendEvent(staleActor, {
+      id: "dsh-ev",
+      roomId: HQ_GROUP_ROOM.id,
+      kind: "approval",
+      actorId: "dsh",
+      at: 4,
+    });
+    const removedAgent = hqRegistryRemoveAgent(withDshEvent, "dsh");
+    expect(removedAgent.events.map((event) => event.id)).toEqual(["ok", "temp-ev"]);
+
+    // Events can only reference rooms that existed when written, so saved ledgers
+    // with dangling entries are cleaned up while resolving.
+    const dangling = resolveHqRegistry({
+      ...staleActor,
+      events: [
+        ...staleActor.events,
+        { id: "ghost-ev", roomId: "gone", kind: "dispatch", actorId: "user", at: 9 },
+        { id: "ghost-actor", roomId: HQ_GROUP_ROOM.id, kind: "dispatch", actorId: "ghost", at: 10 },
+      ],
+    });
+    expect(dangling.events.map((event) => event.id)).toEqual(["ok", "temp-ev"]);
   });
 });
