@@ -1,5 +1,6 @@
 import {
   ExecutionEnvironmentDescriptor,
+  HqTaskStatus,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
@@ -85,4 +86,29 @@ const HqMembershipRequestTool = Tool.make("t3_hq_membership_request", {
   }),
 }).annotate(Tool.Destructive, true);
 
-export const HqToolkit = Toolkit.make(HqReadTool, HqMembershipRequestTool);
+const HqTaskUpdateTool = Tool.make("t3_hq_task_update", {
+  ...shared,
+  description:
+    "As an HQ seat, move one of your own tasks along its state machine (proposed, approved, running, waiting_approval, blocked, done, failed, cancelled). Entering running needs a providerRef the first time; done/failed accept a resultRef. Observer seats cannot dispatch into their task's room. Only works from a live seat thread whose seat thread id is registered in HQ. Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    taskId: Schema.String.annotate({ description: "The HQ task to move." }),
+    status: HqTaskStatus.annotate({ description: "Target state of the task." }),
+    providerRef: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Dispatch record; required the first time a task enters running.",
+      }),
+    ),
+    resultRef: Schema.optionalKey(
+      Schema.String.annotate({ description: "Completion record; done/failed only." }),
+    ),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    taskId: Schema.optionalKey(Schema.String),
+    status: Schema.optionalKey(HqTaskStatus),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+}).annotate(Tool.Destructive, true);
+export const HqToolkit = Toolkit.make(HqReadTool, HqMembershipRequestTool, HqTaskUpdateTool);

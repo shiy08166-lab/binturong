@@ -726,7 +726,7 @@ export function HqRegistrySettingsPanel() {
                             registry,
                             task.id,
                             value as HqTask["status"],
-                            dispatchRef ? { providerRef: dispatchRef } : undefined,
+                            dispatchRef ? { providerRef: dispatchRef, at: Date.now() } : undefined,
                           ),
                         );
                       }}

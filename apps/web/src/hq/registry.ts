@@ -1,6 +1,5 @@
 import {
   ThreadId,
-  hqRegistryAppendEvent,
   type HqAgentAdmission,
   type HqAgentCapabilities,
   type HqAgentTransport,
@@ -364,40 +363,6 @@ export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom |
   return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
 
-/**
- * Legal task status transitions. Terminal states (done/failed/cancelled) have no
- * outgoing edges: a cancelled branch cannot be quietly restarted, a new task is
- * created instead, and cancelling one branch never touches other branches.
- */
-export const HQ_TASK_TRANSITIONS: Readonly<Record<HqTask["status"], readonly HqTask["status"][]>> =
-  {
-    proposed: ["approved", "cancelled"],
-    approved: ["running", "cancelled"],
-    running: ["waiting_approval", "blocked", "done", "failed", "cancelled"],
-    waiting_approval: ["running", "blocked", "cancelled"],
-    blocked: ["running", "failed", "cancelled"],
-    done: [],
-    failed: [],
-    cancelled: [],
-  };
-
-/** Tasks discussed in one room, active work first so finished branches sink to the bottom. */
-export function hqTasksForRoom(tasks: readonly HqTask[], roomId: string): readonly HqTask[] {
-  const rank: Readonly<Record<HqTask["status"], number>> = {
-    running: 0,
-    waiting_approval: 1,
-    blocked: 2,
-    approved: 3,
-    proposed: 4,
-    done: 5,
-    failed: 6,
-    cancelled: 7,
-  };
-  return tasks
-    .filter((task) => task.roomId === roomId)
-    .sort((left, right) => rank[left.status] - rank[right.status]);
-}
-
 /** An editable snapshot of what HQ currently shows (saved registry or the built-in one). */
 export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRegistry {
   const view = resolveHqRegistry(saved);
@@ -493,14 +458,17 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
 // The membership mutations live in `@t3tools/contracts` so the server's HQ MCP toolkit and
 // this UI share one implementation; re-exported here for the existing call sites.
 export {
+  HQ_TASK_TRANSITIONS,
   hqEventsForRoom,
   hqRegistryAppendEvent,
   hqRegistryDecideRoomMembership,
   hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRequestRoomMembership,
+  hqRegistrySetTaskStatus,
   hqRoomLatestSeq,
   hqRoomCanDispatch,
   hqRoomRole,
+  hqTasksForRoom,
 } from "@t3tools/contracts";
 export type { HqRoomRole } from "@t3tools/contracts";
 export type { HqEventSetting } from "@t3tools/contracts";
@@ -532,55 +500,6 @@ export function hqRegistryUpsertTask(registry: HqRegistry, task: HqTask): HqRegi
 
 export function hqRegistryRemoveTask(registry: HqRegistry, id: string): HqRegistry {
   return { ...registry, tasks: registry.tasks.filter((task) => task.id !== id) };
-}
-
-/**
- * Move one task along the state machine; running needs a providerRef (existing or
- * passed), only done/failed take a resultRef. Entering running/done/failed stamps
- * a dispatch/completion event into the room ledger; the caller supplies the clock.
- */
-export function hqRegistrySetTaskStatus(
-  registry: HqRegistry,
-  id: string,
-  status: HqTask["status"],
-  refs?: { providerRef?: string; resultRef?: string; at?: number },
-): HqRegistry {
-  const task = registry.tasks.find((current) => current.id === id);
-  if (!task) return registry;
-  if (!HQ_TASK_TRANSITIONS[task.status].includes(status)) return registry;
-  if (status === "running" && !refs?.providerRef && !task.providerRef) return registry;
-  const providerRef =
-    status === "running" && refs?.providerRef ? refs.providerRef : task.providerRef;
-  const resultRef =
-    (status === "done" || status === "failed") && refs?.resultRef ? refs.resultRef : task.resultRef;
-  const moved = {
-    ...registry,
-    tasks: registry.tasks.map((current) =>
-      current.id === id
-        ? {
-            ...current,
-            status,
-            ...(providerRef === undefined ? {} : { providerRef }),
-            ...(resultRef === undefined ? {} : { resultRef }),
-          }
-        : current,
-    ),
-  };
-  const eventKind =
-    status === "running"
-      ? "dispatch"
-      : status === "done" || status === "failed"
-        ? "completion"
-        : null;
-  if (eventKind === null) return moved;
-  return hqRegistryAppendEvent(moved, {
-    id: `task-${id}-${status}`,
-    roomId: task.roomId,
-    kind: eventKind,
-    actorId: status === "running" ? "user" : task.agentKey,
-    payloadRef: `task:${id}`,
-    at: refs?.at ?? Date.now(),
-  });
 }
 
 /** Instances of one identity, running work first so idle and stopped ones sink down. */

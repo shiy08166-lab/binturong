@@ -1,5 +1,7 @@
 import {
   hqRegistryRequestRoomMembership,
+  hqRegistrySetTaskStatus,
+  hqRoomCanDispatch,
   hqRoomRole,
   OrchestratorMcpFailure,
   type HqRegistry,
@@ -166,5 +168,71 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
       });
       return yield* executor.withLock(seatThreadId, request);
     }),
+  ),
+  t3_hq_task_update: McpToolAccess.writesEnvironment(
+    ({ taskId, status, providerRef, resultRef }, check) =>
+      Effect.gen(function* () {
+        const seatThreadId = yield* callerSeatThreadId;
+        if (seatThreadId === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "caller thread is not an HQ seat",
+          });
+        }
+        const settings = yield* Settings.ServerSettingsService;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const request = Effect.gen(function* () {
+          // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+          yield* check;
+          const stored = yield* settings.getSettings.pipe(
+            Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }),
+          );
+          const registry: HqRegistry = stored.hqRegistry;
+          const caller = findCallerSeat(registry, seatThreadId);
+          if (caller === undefined) {
+            return { accepted: false, reason: "caller thread is not an HQ seat" } as const;
+          }
+          const task = registry.tasks.find((candidate) => candidate.id === taskId);
+          if (task === undefined) {
+            return { accepted: false, agentKey: caller.key, reason: "task not found" } as const;
+          }
+          if (task.agentKey !== caller.key) {
+            return {
+              accepted: false,
+              agentKey: caller.key,
+              taskId: task.id,
+              reason: "only the owning seat may move its task",
+            } as const;
+          }
+          const room = registry.rooms.find((candidate) => candidate.id === task.roomId);
+          if (room === undefined || !hqRoomCanDispatch(room, caller.key)) {
+            return {
+              accepted: false,
+              agentKey: caller.key,
+              taskId: task.id,
+              reason: "observer seats cannot dispatch into this room",
+            } as const;
+          }
+          const now = yield* Clock.currentTimeMillis;
+          const moved = hqRegistrySetTaskStatus(registry, task.id, status, {
+            ...(providerRef === undefined ? {} : { providerRef }),
+            ...(resultRef === undefined ? {} : { resultRef }),
+            at: now,
+          });
+          if (moved === registry) {
+            return {
+              accepted: false,
+              agentKey: caller.key,
+              taskId: task.id,
+              reason: `cannot move task from ${task.status} to ${status}`,
+            } as const;
+          }
+          yield* settings
+            .updateSettings({ hqRegistry: moved })
+            .pipe(Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }));
+          return { accepted: true, agentKey: caller.key, taskId: task.id, status } as const;
+        });
+        return yield* executor.withLock(seatThreadId, request);
+      }),
   ),
 });

@@ -1,4 +1,4 @@
-import { MessageId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId, type HqRegistry } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -432,10 +432,11 @@ describe("HQ task branches", () => {
     expect(registry.tasks[0]!.status).toBe("approved");
     registry = hqRegistrySetTaskStatus(registry, "t1", "running", {
       providerRef: "mcp:dispatch-1",
+      at: 1000,
     });
     expect(registry.tasks[0]!.status).toBe("running");
     expect(registry.tasks[0]!.providerRef).toBe("mcp:dispatch-1");
-    registry = hqRegistrySetTaskStatus(registry, "t1", "done", { resultRef: "pr:42" });
+    registry = hqRegistrySetTaskStatus(registry, "t1", "done", { resultRef: "pr:42", at: 2000 });
     expect(registry.tasks[0]!.status).toBe("done");
     expect(registry.tasks[0]!.resultRef).toBe("pr:42");
     expect(registry.tasks[0]!.providerRef).toBe("mcp:dispatch-1");
@@ -456,9 +457,9 @@ describe("HQ task branches", () => {
       hqRegistryToEditable(null),
       task("t1", "group", "cancelled"),
     );
-    expect(hqRegistrySetTaskStatus(registry, "t1", "running", { providerRef: "mcp:x" })).toBe(
-      registry,
-    );
+    expect(
+      hqRegistrySetTaskStatus(registry, "t1", "running", { providerRef: "mcp:x", at: 3000 }),
+    ).toBe(registry);
     expect(hqRegistrySetTaskStatus(registry, "t1", "proposed")).toBe(registry);
   });
 
@@ -492,7 +493,7 @@ describe("HQ task branches", () => {
     expect(registry.tasks[0]!.status).toBe("running");
     registry = hqRegistrySetTaskStatus(registry, "t1", "blocked");
     expect(registry.tasks[0]!.status).toBe("blocked");
-    registry = hqRegistrySetTaskStatus(registry, "t1", "failed", { resultRef: "log:9" });
+    registry = hqRegistrySetTaskStatus(registry, "t1", "failed", { resultRef: "log:9", at: 4000 });
     expect(registry.tasks[0]!.status).toBe("failed");
     expect(registry.tasks[0]!.resultRef).toBe("log:9");
   });
@@ -798,8 +799,8 @@ describe("HQ membership approval", () => {
     const withRoom = hqRegistryUpsertRoom(registry, subroom);
     const invited = hqRegistryRequestRoomMembership(withRoom, request("r1", "sub", "claude"));
     const rejected = hqRegistryDecideRoomMembership(invited, "r1", "rejected");
-    const sub = rejected.rooms.find((room) => room.id === "sub");
-    expect(sub?.kind === "group" ? sub.memberKeys : []).toEqual(["dsh"]);
+    const subRoom = rejected.rooms.find((room) => room.id === "sub");
+    expect(subRoom?.kind === "group" ? subRoom.memberKeys : []).toEqual(["dsh"]);
     expect(rejected.membershipRequests[0]).toMatchObject({ state: "rejected" });
   });
 
@@ -1169,8 +1170,15 @@ describe("HQ event ledger", () => {
       ...staleActor,
       events: [
         ...staleActor.events,
-        { id: "ghost-ev", roomId: "gone", kind: "dispatch", actorId: "user", at: 9 },
-        { id: "ghost-actor", roomId: HQ_GROUP_ROOM.id, kind: "dispatch", actorId: "ghost", at: 10 },
+        { id: "ghost-ev", roomId: "gone", seq: 99, kind: "dispatch", actorId: "user", at: 9 },
+        {
+          id: "ghost-actor",
+          roomId: HQ_GROUP_ROOM.id,
+          seq: 100,
+          kind: "dispatch",
+          actorId: "ghost",
+          at: 10,
+        },
       ],
     });
     expect(dangling.events.map((event) => event.id)).toEqual(["ok", "temp-ev"]);
@@ -1221,11 +1229,8 @@ describe("HQ event wiring", () => {
     const second = seededWithRequest();
     const rejected = hqRegistryDecideRoomMembershipWithEvent(second, "req-1", "rejected", 7000);
     expect(rejected.events.filter((event) => event.kind === "approval")).toHaveLength(1);
-    expect(
-      rejected.rooms.find((room) => room.id === "sub")?.kind === "group"
-        ? rejected.rooms.find((room) => room.id === "sub")!.memberKeys
-        : [],
-    ).toEqual(["dsh"]);
+    const subRoom = rejected.rooms.find((room) => room.id === "sub");
+    expect(subRoom?.kind === "group" ? subRoom.memberKeys : []).toEqual(["dsh"]);
   });
 
   it("stamps dispatch and completion events along task transitions", () => {

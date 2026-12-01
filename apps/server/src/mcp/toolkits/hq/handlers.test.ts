@@ -269,3 +269,106 @@ it.effect("a caller thread that is not a seat is refused before touching setting
     expect(written).toHaveLength(0);
   }),
 );
+
+const taskFixture = (overrides: Partial<HqRegistry["tasks"][number]>): HqRegistry => ({
+  ...baseRegistry,
+  tasks: [
+    {
+      id: "tk-1",
+      roomId: "g1",
+      agentKey: "dsh",
+      title: "probe branch",
+      branch: "feat/task-1",
+      status: "approved",
+      ...overrides,
+    },
+  ],
+});
+
+it.effect("a seat dispatches its own task into running and the ledger records it", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(taskFixture({}), DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_task_update">>[1]) =>
+        toolkit.handle("t3_hq_task_update", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(
+        yield* call({ environmentId, taskId: "tk-1", status: "running", providerRef: "mcp:d-1" }),
+      ).toMatchObject({ accepted: true, agentKey: "dsh", taskId: "tk-1", status: "running" });
+      expect(written).toHaveLength(1);
+      const stored = (written[0] as { hqRegistry: HqRegistry }).hqRegistry;
+      expect(stored.tasks[0]).toMatchObject({
+        id: "tk-1",
+        status: "running",
+        providerRef: "mcp:d-1",
+      });
+      expect(stored.events).toHaveLength(1);
+      expect(stored.events[0]).toMatchObject({
+        roomId: "g1",
+        kind: "dispatch",
+        actorId: "user",
+        payloadRef: "task:tk-1",
+      });
+    }).pipe(provideHq(layer));
+  }),
+);
+
+it.effect("foreign tasks, observer rooms and illegal moves are refused without writes", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(taskFixture({ agentKey: "claude" }), DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_task_update">>[1]) =>
+        toolkit.handle("t3_hq_task_update", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(
+        yield* call({ environmentId, taskId: "tk-1", status: "running", providerRef: "x" }),
+      ).toMatchObject({
+        accepted: false,
+        reason: "only the owning seat may move its task",
+      });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+
+    const observer = makeLayer(taskFixture({ agentKey: "claude" }), CLAUDE_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_task_update">>[1]) =>
+        toolkit.handle("t3_hq_task_update", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(
+        yield* call({ environmentId, taskId: "tk-1", status: "running", providerRef: "x" }),
+      ).toMatchObject({
+        accepted: false,
+        reason: "observer seats cannot dispatch into this room",
+      });
+    }).pipe(provideHq(observer.layer));
+    expect(observer.written).toHaveLength(0);
+
+    const done = makeLayer(taskFixture({ status: "done", resultRef: "pr:1" }), DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_task_update">>[1]) =>
+        toolkit.handle("t3_hq_task_update", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(yield* call({ environmentId, taskId: "tk-1", status: "running" })).toMatchObject({
+        accepted: false,
+        reason: "cannot move task from done to running",
+      });
+    }).pipe(provideHq(done.layer));
+    expect(done.written).toHaveLength(0);
+  }),
+);
