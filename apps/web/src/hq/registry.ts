@@ -1,5 +1,6 @@
 import {
   ThreadId,
+  hqRegistryAppendEvent,
   type HqAgentAdmission,
   type HqAgentCapabilities,
   type HqAgentTransport,
@@ -495,6 +496,7 @@ export {
   hqEventsForRoom,
   hqRegistryAppendEvent,
   hqRegistryDecideRoomMembership,
+  hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRequestRoomMembership,
   hqRoomLatestSeq,
   hqRoomCanDispatch,
@@ -533,15 +535,15 @@ export function hqRegistryRemoveTask(registry: HqRegistry, id: string): HqRegist
 }
 
 /**
- * Move one task along the state machine. `running` is only real with a dispatch
- * record: it requires an existing providerRef or one passed here. Terminal states
- * accept no further transitions; only done/failed accept a resultRef.
+ * Move one task along the state machine; running needs a providerRef (existing or
+ * passed), only done/failed take a resultRef. Entering running/done/failed stamps
+ * a dispatch/completion event into the room ledger; the caller supplies the clock.
  */
 export function hqRegistrySetTaskStatus(
   registry: HqRegistry,
   id: string,
   status: HqTask["status"],
-  refs?: { providerRef?: string; resultRef?: string },
+  refs?: { providerRef?: string; resultRef?: string; at?: number },
 ): HqRegistry {
   const task = registry.tasks.find((current) => current.id === id);
   if (!task) return registry;
@@ -551,7 +553,7 @@ export function hqRegistrySetTaskStatus(
     status === "running" && refs?.providerRef ? refs.providerRef : task.providerRef;
   const resultRef =
     (status === "done" || status === "failed") && refs?.resultRef ? refs.resultRef : task.resultRef;
-  return {
+  const moved = {
     ...registry,
     tasks: registry.tasks.map((current) =>
       current.id === id
@@ -564,6 +566,21 @@ export function hqRegistrySetTaskStatus(
         : current,
     ),
   };
+  const eventKind =
+    status === "running"
+      ? "dispatch"
+      : status === "done" || status === "failed"
+        ? "completion"
+        : null;
+  if (eventKind === null) return moved;
+  return hqRegistryAppendEvent(moved, {
+    id: `task-${id}-${status}`,
+    roomId: task.roomId,
+    kind: eventKind,
+    actorId: status === "running" ? "user" : task.agentKey,
+    payloadRef: `task:${id}`,
+    at: refs?.at ?? Date.now(),
+  });
 }
 
 /** Instances of one identity, running work first so idle and stopped ones sink down. */

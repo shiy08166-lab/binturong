@@ -13,7 +13,7 @@ import {
   hqRegistryAddAgent,
   hqRegistryAppendInternalMessage,
   hqRegistryClearInternalMessages,
-  hqRegistryDecideRoomMembership,
+  hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveTask,
@@ -553,7 +553,12 @@ export function HqRegistrySettingsPanel() {
                                 aria-label={gt("Approve") + " " + invitee + " " + room.id}
                                 onClick={() =>
                                   save(
-                                    hqRegistryDecideRoomMembership(registry, entry.id, "approved"),
+                                    hqRegistryDecideRoomMembershipWithEvent(
+                                      registry,
+                                      entry.id,
+                                      "approved",
+                                      Date.now(),
+                                    ),
                                   )
                                 }
                               >
@@ -566,7 +571,12 @@ export function HqRegistrySettingsPanel() {
                                 aria-label={gt("Reject") + " " + invitee + " " + room.id}
                                 onClick={() =>
                                   save(
-                                    hqRegistryDecideRoomMembership(registry, entry.id, "rejected"),
+                                    hqRegistryDecideRoomMembershipWithEvent(
+                                      registry,
+                                      entry.id,
+                                      "rejected",
+                                      Date.now(),
+                                    ),
                                   )
                                 }
                               >

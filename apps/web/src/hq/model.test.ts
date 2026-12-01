@@ -20,6 +20,7 @@ import {
   hqRegistryAppendInternalMessage,
   hqRegistryClearInternalMessages,
   hqRegistryDecideRoomMembership,
+  hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
   hqRegistryRemoveRoom,
@@ -1173,5 +1174,98 @@ describe("HQ event ledger", () => {
       ],
     });
     expect(dangling.events.map((event) => event.id)).toEqual(["ok", "temp-ev"]);
+  });
+});
+
+describe("HQ event wiring", () => {
+  const base = (): HqRegistry => hqRegistryToEditable(null);
+
+  function seededWithRequest(): HqRegistry {
+    const registry = hqRegistryToEditable(null);
+    const subgroup: HqRoom = {
+      id: "sub",
+      name: "sub",
+      threadId: HQ_GROUP_ROOM.threadId,
+      kind: "group",
+      memberKeys: ["dsh"],
+    };
+    return hqRegistryRequestRoomMembership(hqRegistryUpsertRoom(registry, subgroup), {
+      id: "req-1",
+      roomId: "sub",
+      agentKey: "codex",
+      requestedBy: "user",
+      state: "pending",
+      ts: 1,
+    });
+  }
+
+  it("stamps an approval event when a decision settles", () => {
+    const seated = seededWithRequest();
+    const approved = hqRegistryDecideRoomMembershipWithEvent(seated, "req-1", "approved", 5000);
+    const events = approved.events.filter((event) => event.kind === "approval");
+    expect(events.map((event) => event.id)).toEqual(["decision-req-1"]);
+    expect(events[0]).toMatchObject({
+      roomId: "sub",
+      actorId: "user",
+      payloadRef: "membership:req-1",
+      at: 5000,
+    });
+    const sub = approved.rooms.find((room) => room.id === "sub");
+    expect(sub?.kind === "group" ? sub.memberKeys : []).toContain("codex");
+
+    // A second settle attempt is refused and records no extra event.
+    const again = hqRegistryDecideRoomMembershipWithEvent(approved, "req-1", "rejected", 6000);
+    expect(again).toBe(approved);
+
+    // Refusal still stamps the decision, pointing at the same request.
+    const second = seededWithRequest();
+    const rejected = hqRegistryDecideRoomMembershipWithEvent(second, "req-1", "rejected", 7000);
+    expect(rejected.events.filter((event) => event.kind === "approval")).toHaveLength(1);
+    expect(
+      rejected.rooms.find((room) => room.id === "sub")?.kind === "group"
+        ? rejected.rooms.find((room) => room.id === "sub")!.memberKeys
+        : [],
+    ).toEqual(["dsh"]);
+  });
+
+  it("stamps dispatch and completion events along task transitions", () => {
+    const withTask = hqRegistryUpsertTask(base(), {
+      id: "tk-1",
+      roomId: HQ_GROUP_ROOM.id,
+      agentKey: "claude",
+      title: "wire the ledger",
+      branch: "feat/ledger",
+      status: "proposed",
+      createdBy: "user",
+    });
+    const approved = hqRegistrySetTaskStatus(withTask, "tk-1", "approved", { at: 100 });
+    expect(approved.events).toEqual([]);
+
+    const dispatched = hqRegistrySetTaskStatus(approved, "tk-1", "running", {
+      providerRef: "p-1",
+      at: 200,
+    });
+    const dispatches = dispatched.events.filter((event) => event.kind === "dispatch");
+    expect(dispatches).toHaveLength(1);
+    expect(dispatches[0]).toMatchObject({
+      roomId: HQ_GROUP_ROOM.id,
+      actorId: "user",
+      payloadRef: "task:tk-1",
+      at: 200,
+    });
+
+    const finished = hqRegistrySetTaskStatus(dispatched, "tk-1", "done", {
+      resultRef: "r-1",
+      at: 300,
+    });
+    const completions = finished.events.filter((event) => event.kind === "completion");
+    expect(completions).toHaveLength(1);
+    expect(completions[0]).toMatchObject({ actorId: "claude", payloadRef: "task:tk-1", at: 300 });
+
+    // Refused transitions and ledger-silent states record nothing.
+    const stuck = hqRegistrySetTaskStatus(finished, "tk-1", "running");
+    expect(stuck).toBe(finished);
+    const blocked = hqRegistrySetTaskStatus(dispatched, "tk-1", "blocked", { at: 400 });
+    expect(blocked.events.filter((event) => event.kind === "completion")).toEqual([]);
   });
 });

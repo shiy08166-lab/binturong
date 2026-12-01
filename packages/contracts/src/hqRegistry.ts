@@ -310,6 +310,32 @@ export function hqRegistryDecideRoomMembership(
   };
 }
 
+/**
+ * Settle one pending invitation and stamp the decision into the room's event
+ * ledger (`approval`, pointing at `membership:<requestId>`). The timestamp comes
+ * from the caller because contracts stay deterministic; a dangling room simply
+ * records no event. Refused decisions return the registry untouched.
+ */
+export function hqRegistryDecideRoomMembershipWithEvent(
+  registry: HqRegistry,
+  requestId: string,
+  state: Exclude<HqMembershipRequestState, "pending">,
+  at: number,
+): HqRegistry {
+  const decided = hqRegistryDecideRoomMembership(registry, requestId, state);
+  if (decided === registry) return registry;
+  const request = registry.membershipRequests.find((candidate) => candidate.id === requestId);
+  if (!request) return decided;
+  return hqRegistryAppendEvent(decided, {
+    id: `decision-${requestId}`,
+    roomId: request.roomId,
+    kind: "approval",
+    actorId: "user",
+    payloadRef: `membership:${requestId}`,
+    at,
+  });
+}
+
 /** One contact's standing in a group room; direct rooms have no role ladder. */
 export type HqRoomRole = "owner" | "member" | "observer";
 
