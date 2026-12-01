@@ -10,6 +10,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import type { ThreadId } from "@t3tools/contracts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -79,6 +80,85 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           requestedBy: request.requestedBy,
           state: request.state,
         })),
+      };
+    }),
+  ),
+  t3_hq_threads: McpToolAccess.reads(({ limit }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const settings = yield* Settings.ServerSettingsService;
+      const stored = yield* settings.getSettings.pipe(
+        Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }),
+      );
+      const registry: HqRegistry = stored.hqRegistry;
+      const sql = yield* SqlClient.SqlClient;
+      const cap = limit === undefined || limit <= 0 ? 100 : Math.min(Math.floor(limit), 200);
+      const threads = yield* sql`
+        SELECT thread_id AS "threadId", title, created_at AS "createdAt", updated_at AS "updatedAt",
+               archived_at AS "archivedAt",
+               json_extract(payload_json, '$.forkedFrom.threadId') AS "forkedFrom"
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+        ORDER BY updated_at DESC
+        LIMIT ${cap}
+      `.pipe(Effect.mapError(() => settingsError()));
+      const sessions = yield* sql`
+        SELECT thread_id AS "threadId", provider, status, updated_at AS "updatedAt"
+        FROM orchestration_v2_projection_provider_threads
+      `.pipe(Effect.mapError(() => settingsError()));
+      const transfers = yield* sql`
+        SELECT source_thread_id AS "source", target_thread_id AS "target"
+        FROM orchestration_v2_projection_context_transfers
+        WHERE source_thread_id <> target_thread_id
+      `.pipe(Effect.mapError(() => settingsError()));
+      const latestSession = new Map<string, { provider: string; status: string; at: string }>();
+      for (const row of sessions) {
+        const threadKey = String(row.threadId);
+        const at = String(row.updatedAt ?? "");
+        const existing = latestSession.get(threadKey);
+        if (existing === undefined || at >= existing.at) {
+          latestSession.set(threadKey, {
+            provider: String(row.provider ?? ""),
+            status: String(row.status ?? ""),
+            at,
+          });
+        }
+      }
+      const links = [
+        ...transfers.map((row) => ({
+          kind: "transfer" as const,
+          source: String(row.source),
+          target: String(row.target),
+        })),
+        ...threads
+          .filter((row) => row.forkedFrom !== null && row.forkedFrom !== undefined)
+          .map((row) => ({
+            kind: "fork" as const,
+            source: String(row.forkedFrom),
+            target: String(row.threadId),
+          })),
+      ];
+      return {
+        environmentId: scope.environmentId,
+        threads: threads.map((row) => {
+          const threadId = String(row.threadId);
+          const seat = registry.agents.find((agent) => String(agent.seatThreadId) === threadId);
+          const room = registry.rooms.find((candidate) => String(candidate.threadId) === threadId);
+          const session = latestSession.get(threadId);
+          return {
+            threadId,
+            title: String(row.title ?? ""),
+            archived: row.archivedAt !== null && row.archivedAt !== undefined,
+            createdAt: String(row.createdAt ?? ""),
+            updatedAt: String(row.updatedAt ?? ""),
+            ...(session === undefined || session.provider === ""
+              ? {}
+              : { provider: session.provider, sessionStatus: session.status }),
+            ...(seat === undefined ? {} : { seatAgentKey: seat.key }),
+            ...(room === undefined ? {} : { roomId: room.id }),
+          };
+        }),
+        links,
       };
     }),
   ),

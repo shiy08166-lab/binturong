@@ -7,6 +7,7 @@ import {
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -111,4 +112,53 @@ const HqTaskUpdateTool = Tool.make("t3_hq_task_update", {
     reason: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
-export const HqToolkit = Toolkit.make(HqReadTool, HqMembershipRequestTool, HqTaskUpdateTool);
+const HqThreadSummary = Schema.Struct({
+  threadId: Schema.String,
+  title: Schema.String,
+  provider: Schema.optionalKey(
+    Schema.String.annotate({ description: "Latest provider identity driving this thread." }),
+  ),
+  sessionStatus: Schema.optionalKey(Schema.String),
+  seatAgentKey: Schema.optionalKey(
+    Schema.String.annotate({ description: "HQ identity whose seat runs this thread." }),
+  ),
+  roomId: Schema.optionalKey(
+    Schema.String.annotate({ description: "HQ room whose resident thread this is." }),
+  ),
+  archived: Schema.Boolean,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+
+const HqThreadLink = Schema.Struct({
+  kind: Schema.Literals(["transfer", "fork"]),
+  source: Schema.String,
+  target: Schema.String,
+});
+
+const HqThreadsTool = Tool.make("t3_hq_threads", {
+  ...shared,
+  dependencies: [...shared.dependencies, SqlClient.SqlClient],
+  description:
+    "Survey every conversation this server knows about, with the links between them: the HQ seats and rooms they belong to, their latest provider session, and cross-thread context transfers or fork lineage. Read-only panorama for orientation before starting new work.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    limit: Schema.optionalKey(
+      Schema.Number.annotate({ description: "Maximum threads to return (default 100, cap 200)." }),
+    ),
+  }),
+  success: Schema.Struct({
+    environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
+    threads: Schema.Array(HqThreadSummary),
+    links: Schema.Array(HqThreadLink),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+export const HqToolkit = Toolkit.make(
+  HqReadTool,
+  HqMembershipRequestTool,
+  HqTaskUpdateTool,
+  HqThreadsTool,
+);

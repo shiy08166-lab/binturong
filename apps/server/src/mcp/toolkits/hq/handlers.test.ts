@@ -11,6 +11,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -371,4 +374,150 @@ it.effect("foreign tasks, observer rooms and illegal moves are refused without w
     }).pipe(provideHq(done.layer));
     expect(done.written).toHaveLength(0);
   }),
+);
+
+const projectionFixture = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE orchestration_v2_projection_threads (
+    thread_id TEXT PRIMARY KEY, title TEXT, payload_json TEXT,
+    created_at TEXT, updated_at TEXT, archived_at TEXT, deleted_at TEXT
+  )`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_provider_threads (
+    provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, provider TEXT, status TEXT, updated_at TEXT
+  )`;
+  yield* sql`CREATE TABLE orchestration_v2_projection_context_transfers (
+    context_transfer_id TEXT PRIMARY KEY, source_thread_id TEXT, target_thread_id TEXT
+  )`;
+  const insertThread = (
+    threadId: string,
+    title: string,
+    updatedAt: string,
+    payload?: string,
+    archived?: string,
+    deleted?: string,
+  ) =>
+    sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id, title, payload_json, created_at, updated_at, archived_at, deleted_at)
+      VALUES (${threadId}, ${title}, ${payload ?? null}, ${"2026-01-01T00:00:00.000Z"}, ${updatedAt}, ${archived ?? null}, ${deleted ?? null})`;
+  const insertSession = (threadId: string, provider: string, status: string, updatedAt: string) =>
+    sql`INSERT INTO orchestration_v2_projection_provider_threads
+      (provider_thread_id, thread_id, provider, status, updated_at)
+      VALUES (${`pt:${threadId}:${provider}`}, ${threadId}, ${provider}, ${status}, ${updatedAt})`;
+  const insertTransfer = (id: string, source: string, target: string) =>
+    sql`INSERT INTO orchestration_v2_projection_context_transfers
+      (context_transfer_id, source_thread_id, target_thread_id) VALUES (${id}, ${source}, ${target})`;
+  return { sql, insertThread, insertSession, insertTransfer } as const;
+});
+
+it.effect("threads panorama maps seats, rooms, latest sessions and links", () =>
+  Effect.gen(function* () {
+    const { layer } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const { insertThread, insertSession, insertTransfer } = yield* projectionFixture;
+      yield* insertThread("mcp:seat-dsh", "DSH seat", "2026-01-02T00:00:00.000Z");
+      yield* insertThread("mcp:room-g1", "Group One", "2026-01-02T01:00:00.000Z");
+      yield* insertThread("t-plain", "Plain work", "2026-01-02T02:00:00.000Z");
+      yield* insertThread(
+        "t-fork",
+        "Forked work",
+        "2026-01-02T03:00:00.000Z",
+        JSON.stringify({ forkedFrom: { threadId: "t-plain", type: "run" } }),
+      );
+      yield* insertSession("t-plain", "dsh", "idle", "2026-01-01T00:00:00.000Z");
+      yield* insertSession("t-plain", "claudeAgent", "idle", "2026-01-02T02:30:00.000Z");
+      yield* insertSession("mcp:seat-dsh", "dsh", "idle", "2026-01-02T00:00:00.000Z");
+      yield* insertTransfer("tx-1", "t-plain", "t-other");
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_threads">>[1]) =>
+        toolkit.handle("t3_hq_threads", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      const result = yield* call({ environmentId });
+      if (result === undefined || !("threads" in result))
+        throw new Error(`unexpected refusal: ${JSON.stringify(result)}`);
+      expect(result.threads).toHaveLength(4);
+      expect(result.threads.find((thread) => thread.threadId === "mcp:seat-dsh")).toMatchObject({
+        seatAgentKey: "dsh",
+        provider: "dsh",
+        sessionStatus: "idle",
+        archived: false,
+      });
+      expect(result.threads.find((thread) => thread.threadId === "mcp:room-g1")).toMatchObject({
+        roomId: "g1",
+        title: "Group One",
+      });
+      expect(result.threads.find((thread) => thread.threadId === "t-plain")).toMatchObject({
+        provider: "claudeAgent",
+      });
+      expect(result.links).toContainEqual({
+        kind: "transfer",
+        source: "t-plain",
+        target: "t-other",
+      });
+      expect(result.links).toContainEqual({ kind: "fork", source: "t-plain", target: "t-fork" });
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
+          Layer.provideMerge(layer),
+          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          Layer.provideMerge(NodeCrypto.layer),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "threads panorama hides deleted threads, same-thread transfers and honors the limit",
+  () =>
+    Effect.gen(function* () {
+      const { layer } = makeLayer(baseRegistry, DSH_SEAT);
+      yield* Effect.gen(function* () {
+        const { insertThread, insertTransfer } = yield* projectionFixture;
+        yield* insertThread("t-keep", "Kept", "2026-01-02T00:00:00.000Z");
+        yield* insertThread(
+          "t-arch",
+          "Archived",
+          "2026-01-02T01:00:00.000Z",
+          undefined,
+          "2026-01-03T00:00:00.000Z",
+        );
+        yield* insertThread(
+          "t-del",
+          "Deleted",
+          "2026-01-02T02:00:00.000Z",
+          undefined,
+          undefined,
+          "2026-01-03T00:00:00.000Z",
+        );
+        yield* insertTransfer("tx-same", "t-keep", "t-keep");
+        yield* insertTransfer("tx-cross", "t-keep", "t-gone");
+        const toolkit = yield* HqToolkit;
+        const call = (params: Parameters<typeof toolkit.handle<"t3_hq_threads">>[1]) =>
+          toolkit.handle("t3_hq_threads", params).pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.map((parts) => parts.at(-1)?.result),
+          );
+        const result = yield* call({ environmentId, limit: 2 });
+        if (result === undefined || !("threads" in result))
+          throw new Error(`unexpected refusal: ${JSON.stringify(result)}`);
+        expect(result.threads).toHaveLength(2);
+        expect(result.threads.find((thread) => thread.threadId === "t-arch")).toMatchObject({
+          archived: true,
+        });
+        expect(result.threads.find((thread) => thread.threadId === "t-del")).toBeUndefined();
+        expect(result.links).toEqual([{ kind: "transfer", source: "t-keep", target: "t-gone" }]);
+      }).pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
+            Layer.provideMerge(layer),
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+            Layer.provideMerge(NodeCrypto.layer),
+          ),
+        ),
+      );
+    }),
 );
