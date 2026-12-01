@@ -28,7 +28,6 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { useHqRoomSession } from "./HqRoomSession";
-
 const MESSAGE_LABEL = msg("Write a message");
 const OFFLINE_COMPOSER_PLACEHOLDER = msg(
   "Connection interrupted. Sending is paused until the room is live again.",
@@ -452,6 +451,19 @@ export function HqPage({ roomId }: { roomId: string }) {
         <p className="border-t border-border/60 p-3 text-2xs leading-5 text-muted-foreground">
           <T>Native seat threads. Your messages and approvals stay in T3 Code.</T>
         </p>
+        <div className="border-t border-border/60 p-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            className="w-full justify-start"
+            onClick={() => void navigate({ to: "/hq/panorama" })}
+            data-hq-panorama-entry
+          >
+            <MessagesSquare className="size-3.5" />
+            <T>Conversation panorama</T>
+          </Button>
+        </div>
       </aside>
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="shrink-0 border-b border-border/60 px-3 py-3 sm:px-5">

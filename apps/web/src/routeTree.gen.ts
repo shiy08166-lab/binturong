@@ -54,6 +54,7 @@ import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.setting
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
+import { Route as ChatHqPanoramaRouteImport } from './routes/_chat.hq.panorama'
 import { Route as ChatHqRoomIdRouteImport } from './routes/_chat.hq.$roomId'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
@@ -287,6 +288,11 @@ const ChatSettingsAboutRoute = ChatSettingsAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatHqPanoramaRoute = ChatHqPanoramaRouteImport.update({
+  id: '/panorama',
+  path: '/panorama',
+  getParentRoute: () => ChatHqRoute,
+} as any)
 const ChatHqRoomIdRoute = ChatHqRoomIdRouteImport.update({
   id: '/$roomId',
   path: '/$roomId',
@@ -322,6 +328,7 @@ export interface FileRoutesByFullPath {
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/hq/$roomId': typeof ChatHqRoomIdRoute
+  '/hq/panorama': typeof ChatHqPanoramaRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -370,6 +377,7 @@ export interface FileRoutesByTo {
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/hq/$roomId': typeof ChatHqRoomIdRoute
+  '/hq/panorama': typeof ChatHqPanoramaRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -421,6 +429,7 @@ export interface FileRoutesById {
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/hq/$roomId': typeof ChatHqRoomIdRoute
+  '/_chat/hq/panorama': typeof ChatHqPanoramaRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -472,6 +481,7 @@ export interface FileRouteTypes {
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
     | '/hq/$roomId'
+    | '/hq/panorama'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -520,6 +530,7 @@ export interface FileRouteTypes {
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
     | '/hq/$roomId'
+    | '/hq/panorama'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -570,6 +581,7 @@ export interface FileRouteTypes {
     | '/_chat/$environmentId/$threadId'
     | '/_chat/draft/$draftId'
     | '/_chat/hq/$roomId'
+    | '/_chat/hq/panorama'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
     | '/_chat/settings/appearance'
@@ -931,6 +943,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAboutRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/hq/panorama': {
+      id: '/_chat/hq/panorama'
+      path: '/panorama'
+      fullPath: '/hq/panorama'
+      preLoaderRoute: typeof ChatHqPanoramaRouteImport
+      parentRoute: typeof ChatHqRoute
+    }
     '/_chat/hq/$roomId': {
       id: '/_chat/hq/$roomId'
       path: '/$roomId'
@@ -957,11 +976,13 @@ declare module '@tanstack/react-router' {
 
 interface ChatHqRouteChildren {
   ChatHqRoomIdRoute: typeof ChatHqRoomIdRoute
+  ChatHqPanoramaRoute: typeof ChatHqPanoramaRoute
   ChatHqIndexRoute: typeof ChatHqIndexRoute
 }
 
 const ChatHqRouteChildren: ChatHqRouteChildren = {
   ChatHqRoomIdRoute: ChatHqRoomIdRoute,
+  ChatHqPanoramaRoute: ChatHqPanoramaRoute,
   ChatHqIndexRoute: ChatHqIndexRoute,
 }
 
