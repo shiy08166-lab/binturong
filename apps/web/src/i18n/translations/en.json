@@ -12233,5 +12233,10 @@
   "5d0c71caa8f328b0": "Clear",
   "abaacba7b0f79fe8": "Reset",
   "df009f2f366b89f3": "Use the built-in contacts",
-  "f1a77f8cd0cc345b": "Clears the saved contacts and rooms so HQ falls back to DSH, Claude Code, OpenCode and Codex."
+  "f1a77f8cd0cc345b": "Clears the saved contacts and rooms so HQ falls back to DSH, Claude Code, OpenCode and Codex.",
+  "4e79da1c18fef1c3": "Conversation memory",
+  "b2b7060944e3a789": "Loading memory…",
+  "72b1e3c1f9386199": "Memory service is unreachable.",
+  "7e5f43171466c32c": "Memory is off for this environment.",
+  "08921b630d16aecd": "No memory yet for this conversation."
 }

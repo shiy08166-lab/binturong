@@ -116,7 +116,8 @@ it("badges each thread with the session that holds the most memory", () => {
   ];
   const badges = memoryByThread(
     new Map([
-      ["t-two", ["a", "session-b"]],
+      // Harness session ids as a provider thread states them: "b" was filed as "session-b".
+      ["t-two", ["a", "b"]],
       ["t-empty", ["c"]],
       ["t-unknown", ["zzz"]],
     ]),

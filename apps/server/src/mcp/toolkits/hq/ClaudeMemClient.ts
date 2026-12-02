@@ -101,7 +101,10 @@ export const contentSessionCandidates = (nativeSessionId: string): ReadonlyArray
     ? [nativeSessionId]
     : [nativeSessionId, `session-${nativeSessionId}`];
 
-/** The session with the most memory stands for a thread that has had several. */
+/**
+ * The session with the most memory stands for a thread that has had several.
+ * Each harness session is looked up under both spellings claude-mem may have filed it.
+ */
 export const memoryByThread = (
   sessionsByThread: ReadonlyMap<string, ReadonlyArray<string>>,
   sessions: ReadonlyArray<MemorySession>,
@@ -110,9 +113,9 @@ export const memoryByThread = (
     sessions.map((session) => [session.contentSessionId, session] as const),
   );
   const badges = new Map<string, MemoryBadge>();
-  for (const [threadId, candidates] of sessionsByThread) {
+  for (const [threadId, nativeSessionIds] of sessionsByThread) {
     let best: MemorySession | undefined;
-    for (const candidate of candidates) {
+    for (const candidate of nativeSessionIds.flatMap(contentSessionCandidates)) {
       const session = byContentSession.get(candidate);
       if (
         session !== undefined &&

@@ -439,6 +439,13 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import {
+  HqMemoryBadgesInput,
+  HqMemoryBadgesResult,
+  HqMemoryReadError,
+  HqThreadMemoryInput,
+  HqThreadMemoryResult,
+} from "./hqMemory.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -458,6 +465,8 @@ export const WS_METHODS = {
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
+  hqMemoryBadges: "hq.memoryBadges",
+  hqThreadMemory: "hq.threadMemory",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -1610,6 +1619,18 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   ]),
 });
 
+const WsHqMemoryBadgesRpc = Rpc.make(WS_METHODS.hqMemoryBadges, {
+  payload: HqMemoryBadgesInput,
+  success: HqMemoryBadgesResult,
+  error: Schema.Union([HqMemoryReadError, EnvironmentAuthorizationError]),
+});
+
+const WsHqThreadMemoryRpc = Rpc.make(WS_METHODS.hqThreadMemory, {
+  payload: HqThreadMemoryInput,
+  success: HqThreadMemoryResult,
+  error: Schema.Union([HqMemoryReadError, EnvironmentAuthorizationError]),
+});
+
 const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
   payload: AssetCreateUrlInput,
   success: AssetCreateUrlResult,
@@ -2405,6 +2426,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsHqMemoryBadgesRpc,
+  WsHqThreadMemoryRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,

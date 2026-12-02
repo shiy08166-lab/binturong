@@ -12249,5 +12249,10 @@
   "5d0c71caa8f328b0": "清除",
   "abaacba7b0f79fe8": "重置",
   "df009f2f366b89f3": "使用内置联系人",
-  "f1a77f8cd0cc345b": "清除已保存的联系人和房间，让 HQ 回退到 DSH、Claude Code、OpenCode 和 Codex。"
+  "f1a77f8cd0cc345b": "清除已保存的联系人和房间，让 HQ 回退到 DSH、Claude Code、OpenCode 和 Codex。",
+  "4e79da1c18fef1c3": "对话记忆",
+  "b2b7060944e3a789": "正在加载记忆…",
+  "72b1e3c1f9386199": "记忆服务无法访问。",
+  "7e5f43171466c32c": "此环境的记忆功能未开启。",
+  "08921b630d16aecd": "这段对话还没有记忆。"
 }
