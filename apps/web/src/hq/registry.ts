@@ -315,6 +315,7 @@ export function hqAgentCapabilities(agent: HqAgent): HqAgentCapabilities {
       importSession: true,
       streaming: true,
       approvals: true,
+      selfEdit: "harness-native",
     }
   );
 }

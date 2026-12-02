@@ -134,6 +134,42 @@ it.effect("read reports the caller seat and every identity, room and pending req
   }),
 );
 
+it.effect("read reports each seat's self-edit answer, defaulting to its harness", () =>
+  Effect.gen(function* () {
+    const none: HqRegistry["agents"][number] = {
+      ...baseRegistry.agents[1]!,
+      capabilities: {
+        nativeSession: true,
+        resume: true,
+        importSession: true,
+        streaming: true,
+        approvals: true,
+        selfEdit: "none",
+      },
+    };
+    const { layer } = makeLayer(
+      { ...baseRegistry, agents: [baseRegistry.agents[0]!, none] },
+      DSH_SEAT,
+    );
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_read">>[1]) =>
+        toolkit.handle("t3_hq_read", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      const result = yield* call({ environmentId });
+      if (result === undefined || !("agents" in result)) throw new Error("expected a read result");
+      expect(result.agents.map((agent) => [agent.key, agent.selfEdit])).toEqual([
+        ["dsh", "harness-native"],
+        ["claude", "none"],
+      ]);
+      expect(result.callerSeat?.selfEdit).toBe("harness-native");
+    }).pipe(provideHq(layer));
+  }),
+);
+
 it.effect("read reports an observer caller its read-only role", () =>
   Effect.gen(function* () {
     const { layer } = makeLayer(baseRegistry, CLAUDE_SEAT);

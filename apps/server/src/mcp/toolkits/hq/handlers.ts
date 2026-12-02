@@ -56,6 +56,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
                 name: caller.name,
                 seatThreadId: String(caller.seatThreadId),
                 isCaller: true,
+                selfEdit: caller.capabilities?.selfEdit ?? "harness-native",
               },
             }),
         agents: registry.agents.map((agent) => ({
@@ -63,6 +64,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           name: agent.name,
           seatThreadId: String(agent.seatThreadId),
           isCaller: caller !== undefined && agent.key === caller.key,
+          selfEdit: agent.capabilities?.selfEdit ?? "harness-native",
         })),
         rooms: registry.rooms.map((room) => {
           const callerRole = caller === undefined ? null : hqRoomRole(room, caller.key);

@@ -10,12 +10,20 @@ import { ThreadId, TrimmedNonEmptyString, TrimmedString } from "./baseSchemas.ts
 export const HqAgentTransport = Schema.Literals(["mcp-seat", "acp", "cli-bridge", "http"]);
 export type HqAgentTransport = typeof HqAgentTransport.Type;
 
+/**
+ * Where a contact edits files on its own. Every current seat edits through the harness
+ * that runs it, so HQ adds no file tool of its own: it only records the answer.
+ */
+export const HqAgentSelfEdit = Schema.Literals(["harness-native", "none"]);
+export type HqAgentSelfEdit = typeof HqAgentSelfEdit.Type;
+
 export const HqAgentCapabilities = Schema.Struct({
   nativeSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   resume: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   importSession: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   streaming: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   approvals: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  selfEdit: HqAgentSelfEdit.pipe(Schema.withDecodingDefault(Effect.succeed("harness-native"))),
 });
 export type HqAgentCapabilities = typeof HqAgentCapabilities.Type;
 

@@ -313,7 +313,11 @@ export function HqRegistrySettingsPanel() {
                 " · " +
                 hqAgentTransport(agent) +
                 " · " +
-                (hqAgentCapabilities(agent).approvals ? gt("Approvals") : gt("No approvals"))
+                (hqAgentCapabilities(agent).approvals ? gt("Approvals") : gt("No approvals")) +
+                " · " +
+                (hqAgentCapabilities(agent).selfEdit === "harness-native"
+                  ? gt("Self-edit")
+                  : gt("No self-edit"))
               }
               control={
                 <div className="flex items-center gap-2">

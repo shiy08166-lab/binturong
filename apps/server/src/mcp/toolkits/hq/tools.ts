@@ -1,5 +1,6 @@
 import {
   ExecutionEnvironmentDescriptor,
+  HqAgentSelfEdit,
   HqTaskStatus,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -30,6 +31,8 @@ const HqSeatSummary = Schema.Struct({
   name: Schema.String,
   seatThreadId: Schema.String,
   isCaller: Schema.Boolean,
+  // Where this contact edits files on its own. Every seat edits through its own harness; HQ never edits for it.
+  selfEdit: HqAgentSelfEdit,
 });
 
 const HqRoomSummary = Schema.Struct({

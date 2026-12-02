@@ -540,7 +540,37 @@ describe("HQ agent seats", () => {
     expect(hqAgentTransport(agent)).toBe("mcp-seat");
     expect(hqAgentAdmission(agent)).toBe("admitted");
     expect(hqAgentCapabilities(agent).resume).toBe(true);
+    expect(hqAgentCapabilities(agent).selfEdit).toBe("harness-native");
     expect(hqAgentUsable(agent)).toBe(true);
+  });
+
+  it("defaults self-edit to the harness answer and never reports a declared unknown", () => {
+    const none: HqAgent = {
+      ...HQ_AGENTS[1]!,
+      capabilities: {
+        nativeSession: true,
+        resume: true,
+        importSession: true,
+        streaming: true,
+        approvals: true,
+        selfEdit: "none",
+      },
+    };
+    expect(hqAgentCapabilities(none).selfEdit).toBe("none");
+    // Omitting capabilities (not `undefined`: exactOptionalPropertyTypes) falls back to the default.
+    const { capabilities: _omitted, ...bare } = none;
+    expect(hqAgentCapabilities(bare).selfEdit).toBe("harness-native");
+    const saved = resolveHqRegistry({
+      agents: [none],
+      rooms: [],
+      membershipRequests: [],
+      tasks: [],
+      contexts: [],
+      internalMessages: [],
+      events: [],
+      observations: [],
+    });
+    expect(saved.agents[0]?.capabilities?.selfEdit).toBe("none");
   });
 
   it("keeps a pending contact listed but not usable", () => {
