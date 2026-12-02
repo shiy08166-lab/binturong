@@ -18,9 +18,33 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
+import {
+  ClaudeMemClient,
+  contentSessionCandidates,
+  memoryByThread,
+  nativeSessionOfProviderThread,
+  type MemoryBadge,
+  type MemoryBridgeStatus,
+  type MemorySessionsRead,
+} from "./ClaudeMemClient.ts";
 import { HqToolkit } from "./tools.ts";
 
 const settingsError = (): OrchestratorMcpFailure => unavailable();
+
+/** Harness session ids behind each thread; a thread that never started a turn has none. */
+const nativeSessionsByThread = (
+  rows: ReadonlyArray<{ readonly threadId?: unknown; readonly providerThreadId?: unknown }>,
+): Map<string, ReadonlyArray<string>> => {
+  const byThread = new Map<string, ReadonlyArray<string>>();
+  for (const row of rows) {
+    const native = nativeSessionOfProviderThread(String(row.providerThreadId ?? ""));
+    if (native === null) continue;
+    const threadKey = String(row.threadId);
+    const existing = byThread.get(threadKey) ?? [];
+    if (!existing.includes(native)) byThread.set(threadKey, [...existing, native]);
+  }
+  return byThread;
+};
 
 const callerSeatThreadId = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -113,7 +137,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         LIMIT ${cap}
       `.pipe(Effect.mapError(() => settingsError()));
       const sessions = yield* sql`
-        SELECT thread_id AS "threadId", provider, status, updated_at AS "updatedAt"
+        SELECT thread_id AS "threadId", provider_thread_id AS "providerThreadId", provider, status, updated_at AS "updatedAt"
         FROM orchestration_v2_projection_provider_threads
       `.pipe(Effect.mapError(() => settingsError()));
       const transfers = yield* sql`
@@ -148,13 +172,23 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
             target: String(row.threadId),
           })),
       ];
+      const memory = yield* ClaudeMemClient;
+      const memoryRead: MemorySessionsRead =
+        memory.status.status === "ok" ? yield* memory.sessions() : memory.status;
+      const badges =
+        memoryRead.status === "ok"
+          ? memoryByThread(nativeSessionsByThread(sessions), memoryRead.sessions)
+          : new Map<string, MemoryBadge>();
       return {
         environmentId: scope.environmentId,
+        memoryBridge: memoryRead.status,
+        ...("reason" in memoryRead ? { memoryReason: memoryRead.reason } : {}),
         threads: threads.map((row) => {
           const threadId = String(row.threadId);
           const seat = registry.agents.find((agent) => String(agent.seatThreadId) === threadId);
           const room = registry.rooms.find((candidate) => String(candidate.threadId) === threadId);
           const session = latestSession.get(threadId);
+          const badge = badges.get(threadId);
           return {
             threadId,
             title: String(row.title ?? ""),
@@ -166,9 +200,59 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
               : { provider: session.provider, sessionStatus: session.status }),
             ...(seat === undefined ? {} : { seatAgentKey: seat.key }),
             ...(room === undefined ? {} : { roomId: room.id }),
+            ...(badge === undefined ? {} : { memory: badge }),
           };
         }),
         links,
+      };
+    }),
+  ),
+  t3_hq_thread_memory: McpToolAccess.reads(({ threadId, limit }) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const sql = yield* SqlClient.SqlClient;
+      const memory = yield* ClaudeMemClient;
+      const cap = limit === undefined || limit <= 0 ? 20 : Math.min(Math.floor(limit), 100);
+      const rows = yield* sql`
+        SELECT provider_thread_id AS "providerThreadId"
+        FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ${threadId}
+      `.pipe(Effect.mapError(() => settingsError()));
+      const candidates = [
+        ...new Set(
+          rows.flatMap((row) => {
+            const native = nativeSessionOfProviderThread(String(row.providerThreadId ?? ""));
+            return native === null ? [] : contentSessionCandidates(native);
+          }),
+        ),
+      ];
+      const reads = yield* Effect.forEach(candidates, (candidate) =>
+        memory.session(candidate, cap),
+      );
+      // Sessions are merged newest first so one thread reads as one past, whatever ran it.
+      const observations = reads
+        .flatMap((read) => (read.status === "ok" ? [...read.observations] : []))
+        .sort(
+          (left, right) =>
+            right.at.localeCompare(left.at) || (Number(right.id) || 0) - (Number(left.id) || 0),
+        )
+        .slice(0, cap);
+      // A worker that answers nothing is reported as down, not as a thread without a past.
+      const unreachableRead = reads.find(
+        (read): read is { readonly status: "unreachable"; readonly reason: string } =>
+          read.status === "unreachable",
+      );
+      const memoryBridge: MemoryBridgeStatus =
+        unreachableRead !== undefined && reads.every((read) => read.status !== "ok")
+          ? unreachableRead
+          : memory.status;
+      return {
+        environmentId: scope.environmentId,
+        threadId,
+        memoryBridge: memoryBridge.status,
+        ...("reason" in memoryBridge ? { memoryReason: memoryBridge.reason } : {}),
+        sessions: candidates,
+        observations,
       };
     }),
   ),

@@ -23,6 +23,12 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as HqHandlers from "./handlers.ts";
 import { HqToolkit } from "./tools.ts";
+import {
+  bridgeOff,
+  ClaudeMemClient,
+  type ClaudeMemClientShape,
+  type MemoryObservation,
+} from "./ClaudeMemClient.ts";
 
 const environmentId = EnvironmentId.make("environment:hq");
 const DSH_SEAT = ThreadId.make("mcp:seat-dsh");
@@ -66,12 +72,17 @@ const baseRegistry: HqRegistry = {
   observations: [],
 };
 
-const makeLayer = (registry: HqRegistry, callerThread: ThreadId) => {
+const makeLayer = (
+  registry: HqRegistry,
+  callerThread: ThreadId,
+  memory: ClaudeMemClientShape = bridgeOff,
+) => {
   const written: Array<ServerSettingsPatch> = [];
   let current: HqRegistry = registry;
   return {
     written,
     layer: Layer.mergeAll(
+      Layer.succeed(ClaudeMemClient, memory),
       ThreadCommandExecutor.layer,
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId,
@@ -436,10 +447,16 @@ const projectionFixture = Effect.gen(function* () {
     sql`INSERT INTO orchestration_v2_projection_threads
       (thread_id, title, payload_json, created_at, updated_at, archived_at, deleted_at)
       VALUES (${threadId}, ${title}, ${payload ?? null}, ${"2026-01-01T00:00:00.000Z"}, ${updatedAt}, ${archived ?? null}, ${deleted ?? null})`;
-  const insertSession = (threadId: string, provider: string, status: string, updatedAt: string) =>
+  const insertSession = (
+    threadId: string,
+    provider: string,
+    status: string,
+    updatedAt: string,
+    providerThreadId: string = `pt:${threadId}:${provider}`,
+  ) =>
     sql`INSERT INTO orchestration_v2_projection_provider_threads
       (provider_thread_id, thread_id, provider, status, updated_at)
-      VALUES (${`pt:${threadId}:${provider}`}, ${threadId}, ${provider}, ${status}, ${updatedAt})`;
+      VALUES (${providerThreadId}, ${threadId}, ${provider}, ${status}, ${updatedAt})`;
   const insertTransfer = (id: string, source: string, target: string) =>
     sql`INSERT INTO orchestration_v2_projection_context_transfers
       (context_transfer_id, source_thread_id, target_thread_id) VALUES (${id}, ${source}, ${target})`;
@@ -494,6 +511,9 @@ it.effect("threads panorama maps seats, rooms, latest sessions and links", () =>
         target: "t-other",
       });
       expect(result.links).toContainEqual({ kind: "fork", source: "t-plain", target: "t-fork" });
+      // With no claude-mem origin configured the panorama says so and badges nothing.
+      expect(result.memoryBridge).toBe("off");
+      expect(result.threads.some((thread) => thread.memory !== undefined)).toBe(false);
     }).pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
@@ -605,5 +625,251 @@ it.effect("caller that is not an HQ seat cannot write observations", () =>
         reason: "caller thread is not an HQ seat",
       });
     }).pipe(provideHq(layer));
+  }),
+);
+
+const provideHqSql = <R, E, RX>(layer: Layer.Layer<R, E, RX>) =>
+  Effect.provide(
+    McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
+      Layer.provideMerge(layer),
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      Layer.provideMerge(NodeCrypto.layer),
+    ),
+  );
+
+const memoryObservation = (id: string, at: string): MemoryObservation => ({
+  id,
+  at,
+  source: "dsh",
+  type: "decision",
+  title: `Observation ${id}`,
+  subtitle: "",
+  narrative: "",
+  facts: [],
+});
+
+const DSH_NATIVE = "11111111-2222-4333-8444-555555555555";
+const CLAUDE_NATIVE = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+
+it.effect(
+  "threads panorama badges each thread with the claude-mem session holding the most memory",
+  () =>
+    Effect.gen(function* () {
+      const opened: Array<[string, number]> = [];
+      let listings = 0;
+      const client: ClaudeMemClientShape = {
+        status: { status: "ok" },
+        sessions: () =>
+          Effect.sync(() => {
+            listings += 1;
+            return {
+              status: "ok" as const,
+              sessions: [
+                {
+                  contentSessionId: `session-${DSH_NATIVE}`,
+                  source: "dsh",
+                  project: "baic-agent",
+                  title: "DSH work",
+                  count: 3,
+                },
+                {
+                  contentSessionId: CLAUDE_NATIVE,
+                  source: "claude-code",
+                  project: "baic-agent",
+                  title: "Claude work",
+                  count: 9,
+                },
+              ],
+            };
+          }),
+        session: (contentSessionId, limit) =>
+          Effect.sync(() => {
+            opened.push([contentSessionId, limit]);
+            return { status: "ok" as const, observations: [] };
+          }),
+      };
+      const { layer } = makeLayer(baseRegistry, DSH_SEAT, client);
+      yield* Effect.gen(function* () {
+        const { insertThread, insertSession } = yield* projectionFixture;
+        yield* insertThread("t-two", "Two harnesses", "2026-01-02T02:00:00.000Z");
+        yield* insertThread("t-pending", "Never started", "2026-01-02T01:00:00.000Z");
+        yield* insertThread("t-nomem", "Memoryless", "2026-01-02T00:00:00.000Z");
+        yield* insertSession(
+          "t-two",
+          "dsh",
+          "idle",
+          "2026-01-01T00:00:00.000Z",
+          `provider-thread:provider:dsh:native-thread:${DSH_NATIVE}`,
+        );
+        yield* insertSession(
+          "t-two",
+          "claudeAgent",
+          "idle",
+          "2026-01-02T02:30:00.000Z",
+          `provider-thread:provider:claudeAgent:provider-instance:pi:native-thread:${CLAUDE_NATIVE}`,
+        );
+        yield* insertSession(
+          "t-pending",
+          "dsh",
+          "idle",
+          "2026-01-02T01:00:00.000Z",
+          "provider-thread:provider:dsh:native-thread:pending%3Arun%3Athread%3At-pending%3Aordinal%3A1",
+        );
+        yield* insertSession("t-nomem", "dsh", "idle", "2026-01-02T00:00:00.000Z");
+        const toolkit = yield* HqToolkit;
+        const result = yield* toolkit.handle("t3_hq_threads", { environmentId }).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+        if (result === undefined || !("threads" in result))
+          throw new Error(`unexpected refusal: ${JSON.stringify(result)}`);
+        expect(result.memoryBridge).toBe("ok");
+        expect(result.threads.map((thread) => [thread.threadId, thread.memory])).toEqual([
+          [
+            "t-two",
+            {
+              contentSessionId: CLAUDE_NATIVE,
+              source: "claude-code",
+              title: "Claude work",
+              count: 9,
+            },
+          ],
+          ["t-pending", undefined],
+          ["t-nomem", undefined],
+        ]);
+        // The panorama reads counts only; it never opens a session's observations.
+        expect(listings).toBe(1);
+        expect(opened).toEqual([]);
+      }).pipe(provideHqSql(layer));
+    }),
+);
+
+it.effect("thread memory merges the sessions behind one thread newest first", () =>
+  Effect.gen(function* () {
+    const asked: Array<[string, number]> = [];
+    const client: ClaudeMemClientShape = {
+      status: { status: "ok" },
+      sessions: () => Effect.succeed({ status: "ok", sessions: [] }),
+      session: (contentSessionId, limit) =>
+        Effect.sync(() => {
+          asked.push([contentSessionId, limit]);
+          const table: Readonly<Record<string, ReadonlyArray<MemoryObservation>>> = {
+            ses_1: [
+              memoryObservation("5", "2026-12-02T10:00:00.000Z"),
+              memoryObservation("3", "2026-12-02T09:00:00.000Z"),
+            ],
+            "session-ses_1": [memoryObservation("9", "2026-12-02T11:00:00.000Z")],
+          };
+          return { status: "ok" as const, observations: table[contentSessionId] ?? [] };
+        }),
+    };
+    const { layer } = makeLayer(baseRegistry, DSH_SEAT, client);
+    yield* Effect.gen(function* () {
+      const { insertSession } = yield* projectionFixture;
+      yield* insertSession(
+        "t-one",
+        "opencode",
+        "idle",
+        "2026-01-02T00:00:00.000Z",
+        "provider-thread:provider:opencode:native-thread:ses_1",
+      );
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_thread_memory">>[1]) =>
+        toolkit.handle("t3_hq_thread_memory", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      const result = yield* call({ environmentId, threadId: "t-one" });
+      if (result === undefined || !("observations" in result))
+        throw new Error(`unexpected refusal: ${JSON.stringify(result)}`);
+      // A thread is asked about under the id its harness used and the watcher's prefixed form.
+      expect(result.memoryBridge).toBe("ok");
+      expect(result.sessions).toEqual(["ses_1", "session-ses_1"]);
+      expect(result.observations.map((observation) => observation.id)).toEqual(["9", "5", "3"]);
+      expect(asked).toEqual([
+        ["ses_1", 20],
+        ["session-ses_1", 20],
+      ]);
+      const ids = (read: unknown): ReadonlyArray<string> => {
+        if (typeof read !== "object" || read === null || !("observations" in read)) return [];
+        const observations: unknown = read.observations;
+        if (!Array.isArray(observations)) return [];
+        return observations.flatMap((observation: unknown) =>
+          typeof observation === "object" &&
+          observation !== null &&
+          "id" in observation &&
+          typeof observation.id === "string"
+            ? [observation.id]
+            : [],
+        );
+      };
+      expect(ids(yield* call({ environmentId, threadId: "t-one", limit: 2 }))).toEqual(["9", "5"]);
+    }).pipe(provideHqSql(layer));
+  }),
+);
+
+it.effect("thread memory reports a worker that answers nothing as unreachable", () =>
+  Effect.gen(function* () {
+    const client: ClaudeMemClientShape = {
+      status: { status: "ok" },
+      sessions: () => Effect.succeed({ status: "ok", sessions: [] }),
+      session: () => Effect.succeed({ status: "unreachable", reason: "timed out" }),
+    };
+    const { layer } = makeLayer(baseRegistry, DSH_SEAT, client);
+    yield* Effect.gen(function* () {
+      const { insertSession } = yield* projectionFixture;
+      yield* insertSession(
+        "t-one",
+        "opencode",
+        "idle",
+        "2026-01-02T00:00:00.000Z",
+        "provider-thread:provider:opencode:native-thread:ses_1",
+      );
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_thread_memory">>[1]) =>
+        toolkit.handle("t3_hq_thread_memory", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(yield* call({ environmentId, threadId: "t-one" })).toMatchObject({
+        memoryBridge: "unreachable",
+        memoryReason: "timed out",
+        observations: [],
+      });
+      // A thread that never ran has nothing to ask the worker, so the bridge itself stands.
+      expect(yield* call({ environmentId, threadId: "t-never-ran" })).toMatchObject({
+        memoryBridge: "ok",
+        sessions: [],
+        observations: [],
+      });
+    }).pipe(provideHqSql(layer));
+  }),
+);
+
+it.effect("thread memory is off until the server names a claude-mem origin", () =>
+  Effect.gen(function* () {
+    const { layer } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const { insertSession } = yield* projectionFixture;
+      yield* insertSession(
+        "t-one",
+        "opencode",
+        "idle",
+        "2026-01-02T00:00:00.000Z",
+        "provider-thread:provider:opencode:native-thread:ses_1",
+      );
+      const toolkit = yield* HqToolkit;
+      const result = yield* toolkit
+        .handle("t3_hq_thread_memory", { environmentId, threadId: "t-one" })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      expect(result).toMatchObject({ memoryBridge: "off", observations: [] });
+    }).pipe(provideHqSql(layer));
   }),
 );

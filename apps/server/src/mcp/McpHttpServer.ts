@@ -13,7 +13,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   DeviceToolError,
   OrchestratorMcpFailure,
@@ -55,6 +55,7 @@ import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
+import * as HqClaudeMem from "./toolkits/hq/ClaudeMemClient.ts";
 import { HqToolkit } from "./toolkits/hq/tools.ts";
 import * as HqHandlers from "./toolkits/hq/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
@@ -1320,6 +1321,8 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
 
 const layerHqToolkit = toolkitRegistration(HqToolkit, HqHandlers.layer).pipe(
   Layer.provide(ThreadCommandExecutor.layer),
+  // The memory bridge stays optional: with no claude-mem origin configured it makes no request.
+  Layer.provide(HqClaudeMem.layer.pipe(Layer.provide(FetchHttpClient.layer))),
 );
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
