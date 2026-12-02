@@ -10,6 +10,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 type ThreadShell = ReturnType<typeof useQuietThreadShells>[number];
 
@@ -23,8 +24,8 @@ const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
 function hqBadges(
   shell: ThreadShell,
   registry: HqRegistryView,
-): Array<{ label: string; kind: string }> {
-  const badges: Array<{ label: string; kind: string }> = [];
+): Array<{ label: string; kind: string; hint?: string }> {
+  const badges: Array<{ label: string; kind: string; hint?: string }> = [];
   const threadId = String(shell.id);
   const agent = registry.agents.find((item) => String(item.seatThreadId) === threadId);
   if (agent) badges.push({ label: agent.shortName ?? agent.name, kind: "seat" });
@@ -34,6 +35,17 @@ function hqBadges(
   if (context) badges.push({ label: context.id, kind: "context" });
   const task = registry.tasks.find((item) => item.providerRef === threadId);
   if (task) badges.push({ label: task.title, kind: "task" });
+  const observations = registry.observations
+    .filter((observation) => String(observation.threadId) === threadId)
+    .sort((left, right) => right.ts - left.ts);
+  if (observations.length > 0) {
+    const latest = observations[0];
+    badges.push({
+      label: `${observations.length} obs`,
+      kind: "observation",
+      ...(latest ? { hint: latest.summary } : {}),
+    });
+  }
   return badges;
 }
 
@@ -71,15 +83,24 @@ function PanoramaRow({
           <span className="block truncate text-sm">{shell.title}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
             <time dateTime={shell.updatedAt}>{TIME_FORMAT.format(new Date(shell.updatedAt))}</time>
-            {badges.map((badge) => (
-              <span
-                key={badge.kind + badge.label}
-                data-hq-panorama-badge={badge.kind}
-                className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5"
-              >
-                {badge.label}
-              </span>
-            ))}
+            {badges.map((badge) => {
+              const badgeSpan = (
+                <span
+                  data-hq-panorama-badge={badge.kind}
+                  className="rounded-full border border-border/60 bg-muted/40 px-1.5 py-0.5"
+                >
+                  {badge.label}
+                </span>
+              );
+              return badge.hint ? (
+                <Tooltip key={badge.kind + badge.label}>
+                  <TooltipTrigger render={badgeSpan} />
+                  <TooltipPopup>{badge.hint}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                <span key={badge.kind + badge.label}>{badgeSpan}</span>
+              );
+            })}
             {forkTitle ? (
               <span className="inline-flex items-center gap-0.5" data-hq-panorama-link="fork">
                 <GitFork className="size-3" aria-hidden="true" />
