@@ -276,35 +276,40 @@ function HqConversation({
     if (element) element.scrollTop = element.scrollHeight;
   }, [lastMessage, followLatest]);
 
-  async function sendMessage() {
+  function sendMessage() {
     const text = draft.trim();
     if (!text || !environmentId || sending || sendBlocked) return;
     setSending(true);
     setSendError(null);
-    try {
-      const result = await dispatch({
-        environmentId,
-        input: {
-          type: "message.dispatch",
-          threadId: ThreadId.make(room.threadId),
-          commandId: CommandId.make(randomUUID()),
-          messageId: MessageId.make(randomUUID()),
-          text,
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      onDraftChange("");
-      setFollowLatest(true);
-      inputRef.current?.focus();
-    } catch (error) {
-      setSendError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSending(false);
-    }
+    // React Compiler skips a component that uses try/finally, so the outcome is settled on the
+    // promise chain. Promise.resolve() turns a synchronous throw into a rejection like try did.
+    return Promise.resolve()
+      .then(() =>
+        dispatch({
+          environmentId,
+          input: {
+            type: "message.dispatch",
+            threadId: ThreadId.make(room.threadId),
+            commandId: CommandId.make(randomUUID()),
+            messageId: MessageId.make(randomUUID()),
+            text,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          },
+        }),
+      )
+      .then((result) => {
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        onDraftChange("");
+        setFollowLatest(true);
+        inputRef.current?.focus();
+      })
+      .catch((error: unknown) => {
+        setSendError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => setSending(false));
   }
 
   return (
