@@ -1140,6 +1140,7 @@ export function HqRegistrySettingsPanel() {
                   contexts: [],
                   internalMessages: [],
                   events: [],
+                  observations: [],
                 })
               }
             >

@@ -15,14 +15,17 @@ import {
   hqContextsForRoom,
   hqInternalMessagesForAgent,
   hqMembershipRequestsForRoom,
+  hqObservationsForThread,
   hqRegistryAddAgent,
   hqRegistryAppendEvent,
   hqRegistryAppendInternalMessage,
+  hqRegistryAppendObservation,
   hqRegistryClearInternalMessages,
   hqRegistryDecideRoomMembership,
   hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRemoveAgent,
   hqRegistryRemoveContext,
+  hqRegistryRemoveObservation,
   hqRegistryRemoveRoom,
   hqRegistryRemoveTask,
   hqRegistryRequestRoomMembership,
@@ -90,6 +93,7 @@ describe("HQ registry", () => {
         contexts: [],
         internalMessages: [],
         events: [],
+        observations: [],
       },
     ]) {
       const resolved = resolveHqRegistry(saved);
@@ -126,6 +130,7 @@ describe("HQ registry", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     });
     expect(resolved.agents.map((agent) => agent.key)).toEqual(["builder"]);
     expect(resolved.rooms.map((room) => room.id)).toEqual(["group", "builder"]);
@@ -140,6 +145,7 @@ describe("HQ registry", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     });
     expect(resolved.rooms.map((room) => room.id)).not.toContain("gone");
     expect(resolved.rooms.length).toBeGreaterThan(0);
@@ -270,6 +276,7 @@ describe("HQ registry editing", () => {
         contexts: [],
         internalMessages: [],
         events: [],
+        observations: [],
       }).rooms.map((room) => room.id),
     ).toEqual(HQ_ROOMS.map((room) => room.id));
   });
@@ -327,6 +334,7 @@ describe("HQ room tree", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(hqRegistrySetRoomParent(registry, "root", "root")).toBe(registry);
     expect(hqRegistrySetRoomParent(registry, "root", "grandchild")).toBe(registry);
@@ -343,6 +351,7 @@ describe("HQ room tree", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     const nested = hqRegistrySetRoomParent(registry, "second", "root");
     expect(nested.rooms.find((item) => item.id === "second")?.parentRoomId).toBe("root");
@@ -368,6 +377,7 @@ describe("HQ room tree", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     });
     const child = hqRoomTree(resolved.rooms).find((node) => node.room.id === "child-room");
     expect(child?.depth).toBe(0);
@@ -518,6 +528,7 @@ describe("HQ task branches", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(resolveHqRegistry(saved).tasks.map((entry) => entry.id)).toEqual(["live"]);
   });
@@ -609,6 +620,7 @@ describe("HQ instances", () => {
         contexts: [],
         internalMessages: [],
         events: [],
+        observations: [],
       }),
       { ...context("wip", "dsh", "running"), roomId: "group" },
     );
@@ -631,6 +643,7 @@ describe("HQ instances", () => {
       ],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(resolveHqRegistry(saved).contexts.map((entry) => entry.id)).toEqual(["fine"]);
   });
@@ -854,6 +867,7 @@ describe("HQ membership approval", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
@@ -937,6 +951,7 @@ describe("HQ seat-initiated membership", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(resolveHqRegistry(saved).membershipRequests).toHaveLength(0);
   });
@@ -958,6 +973,7 @@ describe("HQ seat-initiated membership", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     expect(resolveHqRegistry(saved).tasks[0]?.createdBy).toBe("claude");
     // The task outlives its creator; only the label falls back to the raw key.
@@ -1009,6 +1025,7 @@ describe("HQ room roles", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     };
     const resolved = resolveHqRegistry(saved).rooms.find((room) => room.id === "owned");
     if (resolved?.kind !== "group") throw new Error("expected the group room back");
@@ -1040,6 +1057,7 @@ describe("HQ room roles", () => {
       contexts: [],
       internalMessages: [],
       events: [],
+      observations: [],
     });
     const withoutClaude = hqRegistryRemoveAgent(registry, "claude");
     const room = withoutClaude.rooms.find((entry) => entry.id === "owned");
@@ -1272,5 +1290,90 @@ describe("HQ event wiring", () => {
     expect(stuck).toBe(finished);
     const blocked = hqRegistrySetTaskStatus(dispatched, "tk-1", "blocked", { at: 400 });
     expect(blocked.events.filter((event) => event.kind === "completion")).toEqual([]);
+  });
+});
+
+describe("HQ observations", () => {
+  const base = (): HqRegistry => hqRegistryToEditable(null);
+
+  it("records attributed observations and rejects unknown authors", () => {
+    const root = base();
+    const observed = hqRegistryAppendObservation(root, {
+      id: "obs-1",
+      threadId: "mcp:t1",
+      authorKey: "user",
+      summary: "Decided to split the parser.",
+      ts: 100,
+    });
+    const second = hqRegistryAppendObservation(observed, {
+      id: "obs-2",
+      threadId: "mcp:t1",
+      authorKey: "dsh",
+      summary: "Follow-up on error codes.",
+      ts: 200,
+    });
+    const otherThread = hqRegistryAppendObservation(second, {
+      id: "obs-3",
+      threadId: "mcp:t2",
+      authorKey: "claude",
+      summary: "Unrelated thread.",
+      ts: 300,
+    });
+    expect(hqObservationsForThread(otherThread.observations, "mcp:t1").map((o) => o.id)).toEqual([
+      "obs-2",
+      "obs-1",
+    ]);
+    expect(hqObservationsForThread(otherThread.observations, "mcp:t2").map((o) => o.id)).toEqual([
+      "obs-3",
+    ]);
+
+    const ghost = hqRegistryAppendObservation(otherThread, {
+      id: "obs-4",
+      threadId: "mcp:t1",
+      authorKey: "ghost",
+      summary: "nope",
+      ts: 400,
+    });
+    expect(ghost).toBe(otherThread);
+  });
+
+  it("removes by id, cascades on agent removal, and resolves orphans", () => {
+    const root = base();
+    const seeded = hqRegistryAppendObservation(
+      hqRegistryAppendObservation(root, {
+        id: "user-obs",
+        threadId: "mcp:t1",
+        authorKey: "user",
+        summary: "user note",
+        ts: 1,
+      }),
+      { id: "dsh-obs", threadId: "mcp:t1", authorKey: "dsh", summary: "seat note", ts: 2 },
+    );
+
+    const dropped = hqRegistryRemoveObservation(seeded, "dsh-obs");
+    expect(dropped.observations.map((observation) => observation.id)).toEqual(["user-obs"]);
+    expect(hqRegistryRemoveObservation(dropped, "nowhere")).toBe(dropped);
+
+    const reseeded = hqRegistryAppendObservation(dropped, {
+      id: "dsh-obs-2",
+      threadId: "mcp:t1",
+      authorKey: "dsh",
+      summary: "seat note again",
+      ts: 3,
+    });
+    const removedAgent = hqRegistryRemoveAgent(reseeded, "dsh");
+    expect(removedAgent.observations.map((observation) => observation.id)).toEqual(["user-obs"]);
+
+    const dangling = resolveHqRegistry({
+      ...reseeded,
+      observations: [
+        ...reseeded.observations,
+        { id: "ghost-obs", threadId: "mcp:t1", authorKey: "ghost", summary: "orphan", ts: 9 },
+      ],
+    });
+    expect(dangling.observations.map((observation) => observation.id)).toEqual([
+      "user-obs",
+      "dsh-obs-2",
+    ]);
   });
 });

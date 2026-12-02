@@ -189,6 +189,19 @@ export const HqEventSetting = Schema.Struct({
 });
 export type HqEventSetting = typeof HqEventSetting.Type;
 
+/** One compressed observation of a native thread, written by a seat or the user. */
+export const HqObservationSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  /** The observed T3 thread; existence is checked at read time, not on write. */
+  threadId: TrimmedNonEmptyString,
+  /** A contact key, or "user" for human actions. */
+  authorKey: TrimmedNonEmptyString,
+  summary: TrimmedString,
+  /** Server-stamped epoch milliseconds. */
+  ts: Schema.Number,
+});
+export type HqObservationSetting = typeof HqObservationSetting.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
@@ -201,6 +214,9 @@ export const HqRegistry = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   events: Schema.Array(HqEventSetting).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  observations: Schema.Array(HqObservationSetting).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 
 export type HqRegistry = typeof HqRegistry.Type;
@@ -213,6 +229,7 @@ export const EMPTY_HQ_REGISTRY: HqRegistry = {
   contexts: [],
   internalMessages: [],
   events: [],
+  observations: [],
 };
 
 /**
@@ -251,6 +268,41 @@ export function hqRoomLatestSeq(events: ReadonlyArray<HqEventSetting>, roomId: s
     (max, event) => (event.roomId === roomId ? Math.max(max, event.seq) : max),
     0,
   );
+}
+
+/**
+ * Append one compressed observation. The author must be "user" or a known
+ * contact; the observed thread is NOT validated here (it may be created later),
+ * so read-side joins decide whether an observation is visible.
+ */
+export function hqRegistryAppendObservation(
+  registry: HqRegistry,
+  observation: HqObservationSetting,
+): HqRegistry {
+  if (
+    observation.authorKey !== "user" &&
+    !registry.agents.some((agent) => agent.key === observation.authorKey)
+  ) {
+    return registry;
+  }
+  return { ...registry, observations: [...registry.observations, observation] };
+}
+
+/** All observations of one thread, newest first. */
+export function hqObservationsForThread(
+  observations: ReadonlyArray<HqObservationSetting>,
+  threadId: string,
+) {
+  return observations
+    .filter((observation) => observation.threadId === threadId)
+    .sort((left, right) => right.ts - left.ts);
+}
+
+/** Drop one observation by id; unknown ids leave the registry unchanged. */
+export function hqRegistryRemoveObservation(registry: HqRegistry, id: string): HqRegistry {
+  const next = registry.observations.filter((observation) => observation.id !== id);
+  if (next.length === registry.observations.length) return registry;
+  return { ...registry, observations: next };
 }
 /**
  * Record a pending invitation into one group room; anything pointless is dropped:

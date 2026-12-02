@@ -49,6 +49,14 @@ const HqRequestSummary = Schema.Struct({
   state: Schema.Literals(["pending", "approved", "rejected"]),
 });
 
+const HqObservationSummary = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  authorKey: Schema.String,
+  summary: Schema.String,
+  ts: Schema.Number,
+});
+
 const HqReadTool = Tool.make("t3_hq_read", {
   ...shared,
   description:
@@ -60,6 +68,7 @@ const HqReadTool = Tool.make("t3_hq_read", {
     agents: Schema.Array(HqSeatSummary),
     rooms: Schema.Array(HqRoomSummary),
     membershipRequests: Schema.Array(HqRequestSummary),
+    observations: Schema.Array(HqObservationSummary),
   }),
 })
   .annotate(Tool.Readonly, true)
@@ -156,9 +165,29 @@ const HqThreadsTool = Tool.make("t3_hq_threads", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+const HqObserveWriteTool = Tool.make("t3_hq_observe_write", {
+  ...shared,
+  description:
+    "As an HQ seat, record one compressed observation of any T3 thread (typically after reading it with t3_thread_read): a durable summary that later sessions and the HQ panorama can scan without re-reading the whole thread. The observation is attributed to your seat identity. Only works from a live seat thread whose seat thread id is registered in HQ. Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: Schema.String.annotate({ description: "The T3 thread being observed." }),
+    summary: Schema.String.annotate({
+      description: "The compressed observation: what happened, decisions, open ends.",
+    }),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    observationId: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+}).annotate(Tool.Destructive, true);
+
 export const HqToolkit = Toolkit.make(
   HqReadTool,
   HqMembershipRequestTool,
   HqTaskUpdateTool,
   HqThreadsTool,
+  HqObserveWriteTool,
 );

@@ -1,4 +1,5 @@
 import {
+  hqRegistryAppendObservation,
   hqRegistryRequestRoomMembership,
   hqRegistrySetTaskStatus,
   hqRoomCanDispatch,
@@ -79,6 +80,13 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           agentKey: request.agentKey,
           requestedBy: request.requestedBy,
           state: request.state,
+        })),
+        observations: registry.observations.map((observation) => ({
+          id: observation.id,
+          threadId: observation.threadId,
+          authorKey: observation.authorKey,
+          summary: observation.summary,
+          ts: observation.ts,
         })),
       };
     }),
@@ -314,5 +322,56 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         });
         return yield* executor.withLock(seatThreadId, request);
       }),
+  ),
+  t3_hq_observe_write: McpToolAccess.writesEnvironment(({ threadId, summary }, check) =>
+    Effect.gen(function* () {
+      const seatThreadId = yield* callerSeatThreadId;
+      if (seatThreadId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "caller thread is not an HQ seat",
+        });
+      }
+      const settings = yield* Settings.ServerSettingsService;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const random = yield* SecureRandom.SecureRandom;
+      const request = Effect.gen(function* () {
+        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+        yield* check;
+        const stored = yield* settings.getSettings.pipe(
+          Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }),
+        );
+        const registry: HqRegistry = stored.hqRegistry;
+        const caller = findCallerSeat(registry, seatThreadId);
+        if (caller === undefined) {
+          return { accepted: false, reason: "caller thread is not an HQ seat" } as const;
+        }
+        if (summary.trim().length === 0) {
+          return {
+            accepted: false,
+            agentKey: caller.key,
+            reason: "observation summary must not be empty",
+          } as const;
+        }
+        const observationId = yield* random.uuidV4();
+        const now = yield* Clock.currentTimeMillis;
+        const updated = hqRegistryAppendObservation(registry, {
+          id: observationId,
+          threadId,
+          authorKey: caller.key,
+          summary,
+          ts: now,
+        });
+        yield* settings
+          .updateSettings({ hqRegistry: updated })
+          .pipe(Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }));
+        return {
+          accepted: true,
+          agentKey: caller.key,
+          observationId,
+        } as const;
+      });
+      return yield* executor.withLock(seatThreadId, request);
+    }),
   ),
 });

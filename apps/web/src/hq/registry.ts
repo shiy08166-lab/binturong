@@ -27,6 +27,7 @@ export type HqContext = HqRegistry["contexts"][number];
 export type HqInternalMessage = HqRegistry["internalMessages"][number];
 export type HqMembershipRequest = HqRegistry["membershipRequests"][number];
 export type HqEvent = HqRegistry["events"][number];
+export type HqObservation = HqRegistry["observations"][number];
 
 export interface HqRegistryView {
   readonly agents: readonly HqAgent[];
@@ -36,6 +37,7 @@ export interface HqRegistryView {
   readonly contexts: readonly HqContext[];
   readonly internalMessages: readonly HqInternalMessage[];
   readonly events: readonly HqEvent[];
+  readonly observations: readonly HqObservation[];
 }
 
 /**
@@ -104,6 +106,7 @@ const BUILT_IN: HqRegistryView = {
   contexts: [],
   internalMessages: [],
   events: [],
+  observations: [],
 };
 
 /**
@@ -158,6 +161,11 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     (event) =>
       roomIds.has(event.roomId) && (event.actorId === "user" || agentKeys.has(event.actorId)),
   );
+  // Observations by a deleted contact are dropped; the observed thread may still
+  // exist (existence is checked at read time), so its id is not validated here.
+  const observations = (saved?.observations ?? []).filter(
+    (observation) => observation.authorKey === "user" || agentKeys.has(observation.authorKey),
+  );
   return {
     agents: resolvedAgents,
     rooms: normalizedRooms,
@@ -166,6 +174,7 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     contexts,
     internalMessages,
     events,
+    observations,
   };
 }
 
@@ -374,6 +383,7 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     contexts: view.contexts.map((context) => ({ ...context })),
     internalMessages: view.internalMessages.map((message) => ({ ...message })),
     events: view.events.map((event) => ({ ...event })),
+    observations: view.observations.map((observation) => ({ ...observation })),
   };
 }
 
@@ -418,6 +428,8 @@ export function hqRegistryRemoveAgent(registry: HqRegistry, key: string): HqRegi
     // The internal bus belongs to the identity, so removing the identity drains it.
     internalMessages: registry.internalMessages.filter((message) => message.agentKey !== key),
     events: registry.events.filter((event) => event.actorId !== key),
+    // Observations authored by the removed contact have no owner left to trust.
+    observations: registry.observations.filter((observation) => observation.authorKey !== key),
     // Invitations naming the removed contact have nobody left to decide them.
     membershipRequests: registry.membershipRequests.filter(
       (request) =>
@@ -460,9 +472,12 @@ export function hqRegistryRemoveRoom(registry: HqRegistry, id: string): HqRegist
 export {
   HQ_TASK_TRANSITIONS,
   hqEventsForRoom,
+  hqObservationsForThread,
   hqRegistryAppendEvent,
+  hqRegistryAppendObservation,
   hqRegistryDecideRoomMembership,
   hqRegistryDecideRoomMembershipWithEvent,
+  hqRegistryRemoveObservation,
   hqRegistryRequestRoomMembership,
   hqRegistrySetTaskStatus,
   hqRoomLatestSeq,
@@ -471,7 +486,7 @@ export {
   hqTasksForRoom,
 } from "@t3tools/contracts";
 export type { HqRoomRole } from "@t3tools/contracts";
-export type { HqEventSetting } from "@t3tools/contracts";
+export type { HqEventSetting, HqObservationSetting } from "@t3tools/contracts";
 
 /** Every membership request of one room, pending ones first so approvals stay on top. */
 export function hqMembershipRequestsForRoom(

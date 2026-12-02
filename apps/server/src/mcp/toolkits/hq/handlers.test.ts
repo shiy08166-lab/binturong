@@ -63,6 +63,7 @@ const baseRegistry: HqRegistry = {
   contexts: [],
   internalMessages: [],
   events: [],
+  observations: [],
 };
 
 const makeLayer = (registry: HqRegistry, callerThread: ThreadId) => {
@@ -520,4 +521,53 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("seat writes an attributed observation of a thread", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_observe_write">>[1]) =>
+        toolkit.handle("t3_hq_observe_write", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      const result = yield* call({
+        environmentId,
+        threadId: "mcp:thread-under-observation",
+        summary: "Decided to split the parser; follow-up on error codes.",
+      });
+      if (result === undefined || !("accepted" in result))
+        throw new Error(`unexpected refusal: ${JSON.stringify(result)}`);
+      expect(result).toMatchObject({ accepted: true, agentKey: "dsh" });
+      const observation = written[0]?.hqRegistry?.observations[0];
+      expect(observation).toMatchObject({
+        threadId: "mcp:thread-under-observation",
+        authorKey: "dsh",
+        summary: "Decided to split the parser; follow-up on error codes.",
+      });
+    }).pipe(provideHq(layer));
+  }),
+);
+
+it.effect("caller that is not an HQ seat cannot write observations", () =>
+  Effect.gen(function* () {
+    const { layer } = makeLayer(baseRegistry, ThreadId.make("mcp:not-a-seat"));
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const call = (params: Parameters<typeof toolkit.handle<"t3_hq_observe_write">>[1]) =>
+        toolkit.handle("t3_hq_observe_write", params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+        );
+      const result = yield* call({ environmentId, threadId: "t-x", summary: "nope" });
+      expect(result).toMatchObject({
+        accepted: false,
+        reason: "caller thread is not an HQ seat",
+      });
+    }).pipe(provideHq(layer));
+  }),
 );
