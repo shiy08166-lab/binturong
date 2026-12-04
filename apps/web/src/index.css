@@ -173,6 +173,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  /* Binturong brand colours, sampled from the production icon: the amber tile and the
+     ink drawn on it. Static values, so they stay the same in dark mode. */
+  --color-brand-amber: oklch(78.1% 0.16 70.3);
+  --color-brand-ink: oklch(24.4% 0.026 55.8);
 }
 
 @theme inline {

@@ -5999,19 +5999,14 @@
   "a506c135c2183ac3": "{count, plural, one {{count} pasta} other {{count} pastas}}",
   "efc48b9736a534bc": "agora",
   "d4652754b6a2e754": "Boas-vindas ao Binturong",
-  "3cc77f9daa7eeafd": [
-    "Configurando",
-    " ",
+  "c4539f94369be1d3": "Um espaço de trabalho para todos os agentes de código.",
+  "4e3bc312b722e1b6": [
+    "Configurando ",
     {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    "."
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
   ],
   "216ab7514aea1d61": "Começar sem agente",
   "501ce2d99da8bfd1": "Configure um agente para começar.",
@@ -7651,15 +7646,15 @@
   "e1fcc4b74faaae02": "Remover atalho…",
   "efa55bbb1d3aa45e": "Revisar alterações",
   "3e02b74615e20d82": "Configuração manual",
-  "a3405e9d2f017dfc": [
-    "Desative a captura no Binturong para pará-la. Remova o atalho de ",
+  "8baeb7ee027174b1": [
+    "Desative a captura no Binturong para pará-la. Remova o atalho de",
+    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
-    "para liberar as teclas."
+    " para liberar as teclas."
   ],
   "4bf700ad94c0c486": "Já adicionei o atalho",
   "bcdea6ebe1a65e63": "Conta do ChatGPT a conectar",

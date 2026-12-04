@@ -6000,15 +6000,12 @@
   "a506c135c2183ac3": "{count, plural, one {{count} Ordner} other {{count} Ordner}}",
   "efc48b9736a534bc": "jetzt",
   "d4652754b6a2e754": "Willkommen bei Binturong",
-  "3cc77f9daa7eeafd": [
+  "c4539f94369be1d3": "Ein Arbeitsbereich für alle Coding-Agents.",
+  "4e3bc312b722e1b6": [
     {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
     },
     " wird eingerichtet."
   ],
@@ -7652,15 +7649,15 @@
   "e1fcc4b74faaae02": "Tastenkürzel entfernen…",
   "efa55bbb1d3aa45e": "Änderungen prüfen",
   "3e02b74615e20d82": "Manuelle Einrichtung",
-  "a3405e9d2f017dfc": [
-    "Deaktiviere die Aufnahme in Binturong, um sie zu beenden. Entferne das Tastenkürzel aus ",
+  "8baeb7ee027174b1": [
+    "Deaktiviere die Aufnahme in Binturong, um sie zu beenden. Entferne das Tastenkürzel aus",
+    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    ", ",
-    "um die Tasten freizugeben."
+    ", um die Tasten freizugeben."
   ],
   "4bf700ad94c0c486": "Ich habe das Tastenkürzel hinzugefügt",
   "bcdea6ebe1a65e63": "Zu verbindendes ChatGPT-Konto",

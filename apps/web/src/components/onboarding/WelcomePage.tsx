@@ -102,6 +102,7 @@ import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
+import { T3AppIcon } from "../T3AppIcon";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ACPRegistryIcon } from "../Icons";
@@ -278,19 +279,24 @@ export function WelcomePage({
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to Binturong</T>
-            </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
+          <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20 [--primary:--theme(--color-brand-amber)] [--primary-foreground:--theme(--color-brand-ink)]">
+            <div className="flex items-center gap-5">
+              <T3AppIcon className="size-16 shrink-0 rounded-2xl shadow-lg shadow-black/10" />
+              <div className="min-w-0">
+                <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                  <T>Welcome to Binturong</T>
+                </h1>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  <T>One workspace for every coding agent.</T>
+                </p>
+              </div>
+            </div>
+            <span className="mt-4 inline-flex w-fit items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 py-1 pr-2.5 pl-2 text-xs text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-primary" aria-hidden />
               <T>
-                Setting up{" "}
-                <span className="text-foreground">
-                  <Var>{label}</Var>
-                </span>
-                .
+                Setting up <Var>{label}</Var>
               </T>
-            </p>
+            </span>
             <div className="mt-10 border-t border-border/60">
               <AgentsSection
                 environmentId={environmentId}

@@ -6000,19 +6000,14 @@
   "a506c135c2183ac3": "{count, plural, one {{count} mapp} other {{count} mappar}}",
   "efc48b9736a534bc": "nu",
   "d4652754b6a2e754": "Välkommen till Binturong",
-  "3cc77f9daa7eeafd": [
-    "Konfigurerar",
-    " ",
+  "c4539f94369be1d3": "En arbetsyta för alla kodningsagenter.",
+  "4e3bc312b722e1b6": [
+    "Konfigurerar ",
     {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    "."
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
   ],
   "216ab7514aea1d61": "Starta utan agent",
   "501ce2d99da8bfd1": "Konfigurera en agent för att starta.",
@@ -7657,15 +7652,15 @@
   "e1fcc4b74faaae02": "Ta bort kortkommando…",
   "efa55bbb1d3aa45e": "Granska ändringar",
   "3e02b74615e20d82": "Manuell konfiguration",
-  "a3405e9d2f017dfc": [
-    "Stäng av inspelning i Binturong för att stoppa den. Ta bort kortkommandot från ",
+  "8baeb7ee027174b1": [
+    "Stäng av inspelning i Binturong för att stoppa den. Ta bort kortkommandot från",
+    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
-    "för att frigöra tangenterna."
+    " för att frigöra tangenterna."
   ],
   "4bf700ad94c0c486": "Jag har lagt till kortkommandot",
   "bcdea6ebe1a65e63": "ChatGPT-konto att ansluta",

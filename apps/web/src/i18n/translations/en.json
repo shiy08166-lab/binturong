@@ -6001,19 +6001,14 @@
   "a506c135c2183ac3": "{count, plural, one {{count} folder} other {{count} folders}}",
   "efc48b9736a534bc": "now",
   "d4652754b6a2e754": "Welcome to Binturong",
-  "3cc77f9daa7eeafd": [
-    "Setting up",
-    " ",
+  "c4539f94369be1d3": "One workspace for every coding agent.",
+  "4e3bc312b722e1b6": [
+    "Setting up ",
     {
-      "t": "span",
       "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    "."
+      "k": "_gt_value_1",
+      "v": "v"
+    }
   ],
   "216ab7514aea1d61": "Start without an agent",
   "501ce2d99da8bfd1": "Set up one agent to start.",
@@ -7659,15 +7654,15 @@
   "e1fcc4b74faaae02": "Remove shortcut…",
   "efa55bbb1d3aa45e": "Review changes",
   "3e02b74615e20d82": "Manual setup",
-  "a3405e9d2f017dfc": [
-    "Turn capture off in Binturong to stop it. Remove the shortcut from ",
+  "8baeb7ee027174b1": [
+    "Turn capture off in Binturong to stop it. Remove the shortcut from",
+    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "I've added the shortcut",
   "bcdea6ebe1a65e63": "ChatGPT account to connect",

@@ -6000,19 +6000,14 @@
   "a506c135c2183ac3": "{count, plural, one {{count} dossier} other {{count} dossiers}}",
   "efc48b9736a534bc": "maintenant",
   "d4652754b6a2e754": "Bienvenue dans Binturong",
-  "3cc77f9daa7eeafd": [
-    "Configuration de",
-    " ",
+  "c4539f94369be1d3": "Un espace de travail pour tous les agents de code.",
+  "4e3bc312b722e1b6": [
+    "Configuration de ",
     {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "k": "_gt_value_2",
-        "v": "v"
-      }
-    },
-    "."
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
@@ -7652,15 +7647,15 @@
   "e1fcc4b74faaae02": "Supprimer le raccourci…",
   "efa55bbb1d3aa45e": "Vérifier les modifications",
   "3e02b74615e20d82": "Configuration manuelle",
-  "a3405e9d2f017dfc": [
-    "Désactivez la capture dans Binturong pour l’arrêter. Supprimez le raccourci de ",
+  "8baeb7ee027174b1": [
+    "Désactivez la capture dans Binturong pour l’arrêter. Supprimez le raccourci de",
+    " ",
     {
       "i": 1,
       "k": "_gt_value_1",
       "v": "v"
     },
-    " ",
-    "pour libérer les touches."
+    " pour libérer les touches."
   ],
   "4bf700ad94c0c486": "J’ai ajouté le raccourci",
   "bcdea6ebe1a65e63": "Compte ChatGPT à connecter",
