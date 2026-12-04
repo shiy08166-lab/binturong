@@ -10,13 +10,13 @@ import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 it.effect.each([
   { isDevelopment: false, profile: "binturong" },
   { isDevelopment: true, profile: "binturong-dev" },
-])("keeps a $profile profile that never reads or seeds from T3 Code profiles", (input) =>
+])("keeps a $profile profile that never reads or seeds from Binturong profiles", (input) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const appData = yield* fs.makeTempDirectoryScoped({ prefix: "binturong-profile-" });
     const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
-    for (const name of ["T3 Code (Alpha)", "t3code-v2", "T3 Code (Dev)"]) {
+    for (const name of ["Binturong (Alpha)", "t3code-v2", "Binturong (Dev)"]) {
       yield* fs.makeDirectory(path.join(appData, name), { recursive: true });
       yield* fs.writeFileString(path.join(appData, name, "Local State"), state);
     }
@@ -28,7 +28,7 @@ it.effect.each([
 
     assert.equal(userDataPath, path.join(appData, input.profile));
     assert.isFalse(yield* fs.exists(userDataPath));
-    for (const name of ["T3 Code (Alpha)", "t3code-v2", "T3 Code (Dev)"]) {
+    for (const name of ["Binturong (Alpha)", "t3code-v2", "Binturong (Dev)"]) {
       assert.equal(yield* fs.readFileString(path.join(appData, name, "Local State")), state);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

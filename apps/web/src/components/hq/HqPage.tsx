@@ -454,7 +454,7 @@ export function HqPage({ roomId }: { roomId: string }) {
           ))}
         </nav>
         <p className="border-t border-border/60 p-3 text-2xs leading-5 text-muted-foreground">
-          <T>Native seat threads. Your messages and approvals stay in T3 Code.</T>
+          <T>Native seat threads. Your messages and approvals stay in Binturong.</T>
         </p>
         <div className="border-t border-border/60 p-2">
           <Button

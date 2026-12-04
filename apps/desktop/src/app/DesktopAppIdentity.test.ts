@@ -146,7 +146,7 @@ describe("DesktopAppIdentity", () => {
       profile: "binturong-dev",
       environment: { env: { VITE_DEV_SERVER_URL: "http://localhost:5173" } },
     },
-  ])("keeps a $profile profile even when T3 Code profiles exist", ({ profile, environment }) =>
+  ])("keeps a $profile profile even when Binturong profiles exist", ({ profile, environment }) =>
     withIdentity(
       Effect.gen(function* () {
         const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
