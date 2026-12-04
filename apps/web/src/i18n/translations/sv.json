@@ -349,13 +349,13 @@
   "9cf0001d0c442fe2": "T3 Connect kunde inte nå tunneln för {host}",
   "530c04f6d91409d1": "Binturong på {host} godtog inte den här enheten",
   "5f6851e23d0fd089": "Binturong på {host} svarade inte",
-  "5d11910833c27d35": "Öppna Inställningar > Delning och åtkomst på {host} eller kör `t3 connect status`.",
+  "6ece9908aa997a2c": "Öppna Inställningar > Delning och åtkomst på {host} eller kör `binturong connect status`.",
   "5207701ec37b544a": "Anslut den här enheten till internet. Binturong återansluter av sig själv.",
   "bb388e64d7cab831": "Vänta en stund. Binturong försöker igen av sig själv.",
   "72b4f3209455459c": "Om den fortsätter att vänta, läs in igen eller starta om Binturong på den här enheten.",
   "570aaeb32dc600a7": "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till {host} och godkänn enheten som visar {code}.",
   "08a2d57d02f30799": "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till {host} och godkänn den här enheten.",
-  "9cc57bb41f513f35": "Eller kör `t3 auth connect-device approve {code}` på {host}.",
+  "4eeb259d52316d9a": "Eller kör `binturong auth connect-device approve {code}` på {host}.",
   "3ce387d09e436be5": "Uppdatera Binturong på {host}.",
   "3c35e0980e06bfa6": "Aktivera automatiskt datum och tid på den här enheten och på {host} och försök sedan igen.",
   "0f441d0e53f2e965": "Kontrollera att den här enheten är inloggad på samma T3 Connect-konto som värden.",
@@ -2935,8 +2935,8 @@
   "62450481c00d2ef3": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "c64cb58d9cecbcd2": "Det gick inte att städa transkriptionen",
   "0674544195fcdc39": "Den ursprungliga transkriptionen lades till.",
-  "296496693cdac0db": "Kommandot t3 är inte tillgängligt.",
-  "efbcef7bc9bbda01": "Det gick inte att läsa in statusen för kommandot t3.",
+  "c28de9a64c7e0120": "Kommandot binturong är inte tillgängligt.",
+  "dc09598d80027827": "Det gick inte att läsa in statusen för kommandot binturong.",
   "1bf6910332426e62": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "453d2f1825d6e763": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "2f388f3d76869c03": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -4937,7 +4937,7 @@
   "c246e33dafd359cc": "Lägg till",
   "b0c1beb79a87d97b": "Auktoriseringsbegäran",
   "0311d7ed2b7eb2f6": "Den här anslutningslänken är ofullständig",
-  "09e69d04f7e588eb": "Länken saknar sin auktoriseringsbegäran. Kör `t3 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "4547d1cdc259adde": "Länken saknar sin auktoriseringsbegäran. Kör `binturong connect` igen i terminalen och öppna den nyutskrivna URL:en.",
   "55ee748307f0cd6a": "Auktorisering i webbläsaren",
   "1ccae6b48df9cf15": "Ansluter din terminal",
   "b3e7da67bc047933": "Omdirigerar för att auktorisera T3 Connect för ditt CLI…",
@@ -6088,7 +6088,7 @@
     "i den här terminalen."
   ],
   "9d9b9624c7bd95df": "Andra mappar",
-  "1eb8f3d4695033fb": [
+  "8e6afdd6a7b80530": [
     "Tillagd i ",
     {
       "i": 1,
@@ -6100,16 +6100,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "binturong"
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "618c5d0303c24cdf": [
     "Använd ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "binturong"
     },
     " från valfri terminal. Lägger till en rad i",
     " ",
@@ -7684,17 +7684,17 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Kunde inte installera t3",
-  "ba3ac338f36cba74": "Kunde inte ta bort t3",
-  "9c942b53b58119b8": "Kunde inte lägga till t3 i PATH",
-  "164a8227a7e6882c": "En annan t3 i {path} körs först i en ny terminal. Ta bort den för att använda Binturongs.",
-  "e8b5e50f37dbddca": "Kör Binturongs CLI som `t3` från valfri terminal.",
+  "560f0ae43cf1c1a9": "Kunde inte installera binturong",
+  "3c261335ae18406a": "Kunde inte ta bort binturong",
+  "51e3cf80472e3ba0": "Kunde inte lägga till binturong i PATH",
+  "0b622648029d77d8": "En annan binturong i {path} körs först i en ny terminal. Ta bort den för att använda Binturongs.",
+  "c4c8467c8046e59f": "Kör Binturongs CLI som `binturong` från valfri terminal.",
   "4f6e93011ef2da6f": "Installerad i {path}. Öppna en ny terminal för att använda den.",
   "371ca438cf467125": "Installerad i {path} och tillagd i PATH i {file}. Öppna en ny terminal för att använda den.",
   "fd3eece9d1a7ea38": "Installerad i {path}, som inte finns i din PATH än.",
-  "5fff98fa978bd008": "Installerad i {path}, som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`.",
-  "dc06294dd4078b00": "Ta bort",
-  "b707d919dbf0222a": "Installera",
+  "8bb2119ca16e6ad4": "Installerad i {path}, som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `binturong`.",
+  "22681428cdc599f0": "Ta bort",
+  "ab33122085fe7d64": "Installera",
   "9a284b5893dc04a2": "OpenRouter-modell",
   "c8361c16c47d5fb5": "Sök transkriberingsmodeller",
   "d72eccdd92d4f989": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
@@ -8697,7 +8697,7 @@
   "13e86eb5d8287a71": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "d4b2a2ec812aafb0": "Föreslå nästa prompt",
   "298c7150a7621c80": "Simlock-enhetsvärdar",
-  "67937aa49179285e": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
+  "641b099f1a482e50": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "f9904f78d3003f58": "Snabb utcheckning av worktree",
   "ec7623deed751c05": [
     "Dela en tråd med en gäst som följer den live i en webbläsare och skickar meddelanden som du godkänner. Kräver T3 Connect: logga in och länka den här datorn under",
@@ -9512,8 +9512,8 @@
   "ae3971c4379c262f": "T3 Connect är på, men andra enheter kan inte nå den här miljön.",
   "8fddf21c28c34154": "T3 Connect är på. Nåbarheten har inte kontrollerats än.",
   "b2cf3dccd52f02ec": "T3 Connect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på T3 Connect för att reparera det.",
-  "bf1a82ceb6a864f5": "Miljön togs bort från T3 Connect. Kör `t3 connect link` på värden för att länka den igen.",
-  "5b5503903002a65f": "Kör `t3 connect link` på värden och starta sedan om Binturong där.",
+  "06c7b0f5628616ac": "Miljön togs bort från T3 Connect. Kör `binturong connect link` på värden för att länka den igen.",
+  "c0c59dabefb65c74": "Kör `binturong connect link` på värden och starta sedan om Binturong där.",
   "0a3123a6ce981075": "Logga in för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "c42a0de969f4133f": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan T3 Connect.",
   "5f8ca828eca1ce1a": "Publicera agentaktivitet till mobilklienter",
@@ -10480,7 +10480,7 @@
   "92c2528040ca7442": "serve magicdns slutpunkt fjärr säkert nätverk",
   "ab23b9c923cc4e80": "windows subsystem linux distro andra server projekt stoppa windows backend starta om bara wsl",
   "814c6f3ba7c29f7c": "hanterad tunnel moln andra enheter fjärr tunnlar gräns t3 chat",
-  "5b2b522e0edc3d32": "t3 connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto",
+  "7c8e59693895bfce": "binturong connect enheter godkänn neka lita på återkalla parkopplingskod säkerhet konto",
   "b5cd79513a06e7c3": "Håll kvar webhooks i offlineläge",
   "fadd0fcd7b9e1651": "webhook automatiseringar offline kö brevlåda t3 connect",
   "9bebacdcfbde18d4": "mobil pushaviseringar liveaktiviteter live activities moln tunnel",
@@ -11112,7 +11112,7 @@
   "189c753a02fed5f2": "Ej committade ändringar",
   "8ccc880c41e5e646": "Redigerade spårade filer",
   "dde724d790183148": "{counts} på alla datorer",
-  "96fde8cda73aa873": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda T3-hemmappen.",
+  "eb4b3a22d1f181ee": "Mapp där nya worktrees skapas, på valfri enhet, till exempel D:\\worktrees eller ~/worktrees. Befintliga worktrees ligger kvar där de är. Lämna tomt för att använda T3-hemmappen.",
   "c7d07d2bed742b25": "Återställ plats för worktrees till standard",
   "8711a1de99862971": "Minska {label}",
   "dc96c09cd7c6e3de": "{label} i dagar",

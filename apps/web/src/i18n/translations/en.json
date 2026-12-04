@@ -349,13 +349,13 @@
   "9cf0001d0c442fe2": "T3 Connect could not reach {host}'s tunnel",
   "530c04f6d91409d1": "Binturong on {host} did not accept this device",
   "5f6851e23d0fd089": "Binturong on {host} did not answer",
-  "5d11910833c27d35": "On {host}, check Settings > Sharing & access or run `t3 connect status`.",
+  "6ece9908aa997a2c": "On {host}, check Settings > Sharing & access or run `binturong connect status`.",
   "5207701ec37b544a": "Connect this device to the internet. Binturong reconnects on its own.",
   "bb388e64d7cab831": "Wait a moment. Binturong retries on its own.",
   "72b4f3209455459c": "If it keeps waiting, reload or restart Binturong on this device.",
   "570aaeb32dc600a7": "On a device already connected to {host}, open Settings > Sharing & access and approve the device showing {code}.",
   "08a2d57d02f30799": "On a device already connected to {host}, open Settings > Sharing & access and approve this device.",
-  "9cc57bb41f513f35": "Or run `t3 auth connect-device approve {code}` on {host}.",
+  "4eeb259d52316d9a": "Or run `binturong auth connect-device approve {code}` on {host}.",
   "3ce387d09e436be5": "Update Binturong on {host}.",
   "3c35e0980e06bfa6": "Turn on automatic date and time on this device and on {host}, then retry.",
   "0f441d0e53f2e965": "Check that this device is signed in to the same T3 Connect account as the host.",
@@ -2935,8 +2935,8 @@
   "62450481c00d2ef3": "The draft's environment is unavailable for transcript cleanup.",
   "c64cb58d9cecbcd2": "Transcript cleanup failed",
   "0674544195fcdc39": "The original transcript was added.",
-  "296496693cdac0db": "The t3 command is unavailable.",
-  "efbcef7bc9bbda01": "Failed to load the t3 command state.",
+  "c28de9a64c7e0120": "The binturong command is unavailable.",
+  "dc09598d80027827": "Failed to load the binturong command state.",
   "1bf6910332426e62": "Desktop network access is unavailable.",
   "453d2f1825d6e763": "Failed to load desktop server exposure state.",
   "2f388f3d76869c03": "Failed to load advertised desktop endpoints.",
@@ -4938,7 +4938,7 @@
   "c246e33dafd359cc": "Add",
   "b0c1beb79a87d97b": "Authorization request",
   "0311d7ed2b7eb2f6": "This connect link is incomplete",
-  "09e69d04f7e588eb": "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.",
+  "4547d1cdc259adde": "The link is missing its authorization request. Re-run `binturong connect` in your terminal and open the freshly printed URL.",
   "55ee748307f0cd6a": "Browser authorization",
   "1ccae6b48df9cf15": "Connecting your terminal",
   "b3e7da67bc047933": "Redirecting to authorize T3 Connect for your CLI…",
@@ -6089,7 +6089,7 @@
     "in this terminal."
   ],
   "9d9b9624c7bd95df": "Other folders",
-  "1eb8f3d4695033fb": [
+  "8e6afdd6a7b80530": [
     "Added to ",
     {
       "i": 1,
@@ -6101,16 +6101,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "binturong"
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "618c5d0303c24cdf": [
     "Use ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "binturong"
     },
     " from any terminal. Adds one line to",
     " ",
@@ -7686,17 +7686,17 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Could not install t3",
-  "ba3ac338f36cba74": "Could not remove t3",
-  "9c942b53b58119b8": "Could not add t3 to PATH",
-  "164a8227a7e6882c": "Another t3 at {path} runs first in a new terminal. Remove it to use Binturong's.",
-  "e8b5e50f37dbddca": "Run Binturong's CLI as `t3` from any terminal.",
+  "560f0ae43cf1c1a9": "Could not install binturong",
+  "3c261335ae18406a": "Could not remove binturong",
+  "51e3cf80472e3ba0": "Could not add binturong to PATH",
+  "0b622648029d77d8": "Another binturong at {path} runs first in a new terminal. Remove it to use Binturong's.",
+  "c4c8467c8046e59f": "Run Binturong's CLI as `binturong` from any terminal.",
   "4f6e93011ef2da6f": "Installed at {path}. Open a new terminal to use it.",
   "371ca438cf467125": "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
   "fd3eece9d1a7ea38": "Installed at {path}, which is not on your PATH yet.",
-  "5fff98fa978bd008": "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `t3`.",
-  "dc06294dd4078b00": "Remove",
-  "b707d919dbf0222a": "Install",
+  "8bb2119ca16e6ad4": "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `binturong`.",
+  "22681428cdc599f0": "Remove",
+  "ab33122085fe7d64": "Install",
   "9a284b5893dc04a2": "OpenRouter model",
   "c8361c16c47d5fb5": "Search transcription models",
   "d72eccdd92d4f989": "Couldn’t save this change. Check your connection and try again.",
@@ -8699,7 +8699,7 @@
   "13e86eb5d8287a71": "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
   "d4b2a2ec812aafb0": "Suggest next prompt",
   "298c7150a7621c80": "Simlock device hosts",
-  "67937aa49179285e": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "641b099f1a482e50": "On a Mac, clone new worktrees from a checkout cached in the Binturong home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "f9904f78d3003f58": "Fast worktree checkout",
   "ec7623deed751c05": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
@@ -9514,8 +9514,8 @@
   "ae3971c4379c262f": "T3 Connect is on, but other devices cannot reach this environment.",
   "8fddf21c28c34154": "T3 Connect is on. Reachability has not been checked yet.",
   "b2cf3dccd52f02ec": "T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.",
-  "bf1a82ceb6a864f5": "This environment was removed from T3 Connect. Run `t3 connect link` on the host to link it again.",
-  "5b5503903002a65f": "Run `t3 connect link` on the host, then restart Binturong there.",
+  "06c7b0f5628616ac": "This environment was removed from T3 Connect. Run `binturong connect link` on the host to link it again.",
+  "c0c59dabefb65c74": "Run `binturong connect link` on the host, then restart Binturong there.",
   "0a3123a6ce981075": "Sign in to send activity to mobile notifications and Live Activities.",
   "c42a0de969f4133f": "Send activity to mobile notifications and Live Activities without T3 Connect.",
   "5f8ca828eca1ce1a": "Publish agent activity to mobile clients",
@@ -10482,7 +10482,7 @@
   "92c2528040ca7442": "serve magicdns endpoint remote secure network",
   "ab23b9c923cc4e80": "windows subsystem linux distro second server projects stop windows backend restart wsl only",
   "814c6f3ba7c29f7c": "managed tunnel cloud other devices remote tunnels limit t3 chat",
-  "5b2b522e0edc3d32": "t3 connect devices approve deny trust revoke pairing code security account",
+  "7c8e59693895bfce": "binturong connect devices approve deny trust revoke pairing code security account",
   "b5cd79513a06e7c3": "Hold webhooks while offline",
   "fadd0fcd7b9e1651": "webhook automations offline queue mailbox t3 connect",
   "9bebacdcfbde18d4": "mobile push notifications live activities cloud tunnel",
@@ -11114,7 +11114,7 @@
   "189c753a02fed5f2": "Uncommitted changes",
   "8ccc880c41e5e646": "Edited tracked files",
   "dde724d790183148": "{counts} on every machine",
-  "96fde8cda73aa873": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.",
+  "eb4b3a22d1f181ee": "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Binturong home folder.",
   "c7d07d2bed742b25": "Reset worktree location to default",
   "8711a1de99862971": "Decrease {label}",
   "dc96c09cd7c6e3de": "{label} in days",

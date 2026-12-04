@@ -349,13 +349,13 @@
   "9cf0001d0c442fe2": "O T3 Connect não conseguiu acessar o túnel de {host}",
   "530c04f6d91409d1": "O Binturong em {host} não aceitou este dispositivo",
   "5f6851e23d0fd089": "O Binturong em {host} não respondeu",
-  "5d11910833c27d35": "Em {host}, verifique Configurações > Compartilhamento e acesso ou execute `t3 connect status`.",
+  "6ece9908aa997a2c": "Em {host}, verifique Configurações > Compartilhamento e acesso ou execute `binturong connect status`.",
   "5207701ec37b544a": "Conecte este dispositivo à internet. O Binturong se reconecta sozinho.",
   "bb388e64d7cab831": "Aguarde um momento. O Binturong tenta novamente sozinho.",
   "72b4f3209455459c": "Se continuar aguardando, recarregue ou reinicie o Binturong neste dispositivo.",
   "570aaeb32dc600a7": "Em um dispositivo já conectado a {host}, abra Configurações > Compartilhamento e acesso e aprove o dispositivo que mostra {code}.",
   "08a2d57d02f30799": "Em um dispositivo já conectado a {host}, abra Configurações > Compartilhamento e acesso e aprove este dispositivo.",
-  "9cc57bb41f513f35": "Ou execute `t3 auth connect-device approve {code}` em {host}.",
+  "4eeb259d52316d9a": "Ou execute `binturong auth connect-device approve {code}` em {host}.",
   "3ce387d09e436be5": "Atualize o Binturong em {host}.",
   "3c35e0980e06bfa6": "Ative data e hora automáticas neste dispositivo e em {host} e tente novamente.",
   "0f441d0e53f2e965": "Verifique se este dispositivo está conectado à mesma conta do T3 Connect que o host.",
@@ -2935,8 +2935,8 @@
   "62450481c00d2ef3": "O ambiente do rascunho não está disponível para limpar a transcrição.",
   "c64cb58d9cecbcd2": "Falha ao limpar a transcrição",
   "0674544195fcdc39": "A transcrição original foi adicionada.",
-  "296496693cdac0db": "O comando t3 não está disponível.",
-  "efbcef7bc9bbda01": "Falha ao carregar o estado do comando t3.",
+  "c28de9a64c7e0120": "O comando binturong não está disponível.",
+  "dc09598d80027827": "Falha ao carregar o estado do comando binturong.",
   "1bf6910332426e62": "O acesso à rede do desktop não está disponível.",
   "453d2f1825d6e763": "Falha ao carregar o estado de exposição do servidor do desktop.",
   "2f388f3d76869c03": "Falha ao carregar os endpoints anunciados do desktop.",
@@ -4936,7 +4936,7 @@
   "c246e33dafd359cc": "Adicionar",
   "b0c1beb79a87d97b": "Pedido de autorização",
   "0311d7ed2b7eb2f6": "Este link de conexão está incompleto",
-  "09e69d04f7e588eb": "Falta o pedido de autorização no link. Execute `t3 connect` de novo no terminal e abra a URL recém-exibida.",
+  "4547d1cdc259adde": "Falta o pedido de autorização no link. Execute `binturong connect` de novo no terminal e abra a URL recém-exibida.",
   "55ee748307f0cd6a": "Autorização pelo navegador",
   "1ccae6b48df9cf15": "Conectando seu terminal",
   "b3e7da67bc047933": "Redirecionando para autorizar o T3 Connect no seu CLI…",
@@ -6086,7 +6086,7 @@
     "neste terminal."
   ],
   "9d9b9624c7bd95df": "Outras pastas",
-  "1eb8f3d4695033fb": [
+  "8e6afdd6a7b80530": [
     "Adicionado a ",
     {
       "i": 1,
@@ -6098,16 +6098,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "binturong"
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "618c5d0303c24cdf": [
     "Use ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "binturong"
     },
     " em qualquer terminal. Adiciona uma linha a",
     " ",
@@ -7678,17 +7678,17 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Não foi possível instalar o t3",
-  "ba3ac338f36cba74": "Não foi possível remover o t3",
-  "9c942b53b58119b8": "Não foi possível adicionar o t3 ao PATH",
-  "164a8227a7e6882c": "Outro t3 em {path} roda primeiro em um novo terminal. Remova-o para usar o do Binturong.",
-  "e8b5e50f37dbddca": "Execute o CLI do Binturong como `t3` em qualquer terminal.",
+  "560f0ae43cf1c1a9": "Não foi possível instalar o binturong",
+  "3c261335ae18406a": "Não foi possível remover o binturong",
+  "51e3cf80472e3ba0": "Não foi possível adicionar o binturong ao PATH",
+  "0b622648029d77d8": "Outro binturong em {path} roda primeiro em um novo terminal. Remova-o para usar o do Binturong.",
+  "c4c8467c8046e59f": "Execute o CLI do Binturong como `binturong` em qualquer terminal.",
   "4f6e93011ef2da6f": "Instalado em {path}. Abra um novo terminal para usá-lo.",
   "371ca438cf467125": "Instalado em {path} e adicionado ao PATH em {file}. Abra um novo terminal para usá-lo.",
   "fd3eece9d1a7ea38": "Instalado em {path}, que ainda não está no seu PATH.",
-  "5fff98fa978bd008": "Instalado em {path}, que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `t3`.",
-  "dc06294dd4078b00": "Remover",
-  "b707d919dbf0222a": "Instalar",
+  "8bb2119ca16e6ad4": "Instalado em {path}, que ainda não está no seu PATH. Adicione a pasta dele ao PATH para executar `binturong`.",
+  "22681428cdc599f0": "Remover",
+  "ab33122085fe7d64": "Instalar",
   "9a284b5893dc04a2": "Modelo do OpenRouter",
   "c8361c16c47d5fb5": "Pesquisar modelos de transcrição",
   "d72eccdd92d4f989": "Não foi possível salvar esta alteração. Verifique sua conexão e tente novamente.",
@@ -8689,7 +8689,7 @@
   "13e86eb5d8287a71": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "d4b2a2ec812aafb0": "Sugerir próximo prompt",
   "298c7150a7621c80": "Hosts de dispositivos Simlock",
-  "67937aa49179285e": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta T3 home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
+  "641b099f1a482e50": "No Mac, clona novos worktrees a partir de um checkout em cache na pasta Binturong home em vez de gravar cada arquivo. Usa o checkout normal do Git quando não consegue. Desativar exclui o cache.",
   "f9904f78d3003f58": "Checkout rápido de worktree",
   "ec7623deed751c05": [
     "Compartilhe uma thread com um convidado que a acompanha ao vivo no navegador e envia mensagens que você aprova. Requer T3 Connect: entre e vincule esta máquina em",
@@ -9503,8 +9503,8 @@
   "ae3971c4379c262f": "O T3 Connect está ativado, mas outros dispositivos não conseguem acessar este ambiente.",
   "8fddf21c28c34154": "O T3 Connect está ativado. A acessibilidade ainda não foi verificada.",
   "b2cf3dccd52f02ec": "O T3 Connect está dessincronizado. Este ambiente está vinculado só para publicar a atividade dos agentes, então outros dispositivos não podem se conectar. Ative o T3 Connect para corrigir.",
-  "bf1a82ceb6a864f5": "Este ambiente foi removido do T3 Connect. Execute `t3 connect link` no host para vinculá-lo novamente.",
-  "5b5503903002a65f": "Execute `t3 connect link` no host e depois reinicie o Binturong lá.",
+  "06c7b0f5628616ac": "Este ambiente foi removido do T3 Connect. Execute `binturong connect link` no host para vinculá-lo novamente.",
+  "c0c59dabefb65c74": "Execute `binturong connect link` no host e depois reinicie o Binturong lá.",
   "0a3123a6ce981075": "Entre para enviar a atividade às notificações móveis e às Live Activities.",
   "c42a0de969f4133f": "Envia a atividade às notificações móveis e às Live Activities sem o T3 Connect.",
   "5f8ca828eca1ce1a": "Publicar a atividade dos agentes nos clientes móveis",
@@ -10471,7 +10471,7 @@
   "92c2528040ca7442": "serve magicdns endpoint remoto seguro rede",
   "ab23b9c923cc4e80": "windows subsystem linux distro segundo servidor projetos parar backend do windows reiniciar só wsl",
   "814c6f3ba7c29f7c": "túnel gerenciado nuvem outros dispositivos remoto túneis limite t3 chat",
-  "5b2b522e0edc3d32": "t3 connect dispositivos aprovar negar confiar revogar código de pareamento segurança conta",
+  "7c8e59693895bfce": "binturong connect dispositivos aprovar negar confiar revogar código de pareamento segurança conta",
   "b5cd79513a06e7c3": "Reter webhooks enquanto offline",
   "fadd0fcd7b9e1651": "webhook automações offline fila caixa de correio t3 connect",
   "9bebacdcfbde18d4": "celular notificações push live activities nuvem túnel",
@@ -11103,7 +11103,7 @@
   "189c753a02fed5f2": "Alterações sem commit",
   "8ccc880c41e5e646": "Arquivos rastreados editados",
   "dde724d790183148": "{counts} em todas as máquinas",
-  "96fde8cda73aa873": "Pasta onde os novos worktrees são criados, em qualquer unidade, como D:\\worktrees ou ~/worktrees. Os worktrees existentes ficam onde estão. Deixe vazio para usar a pasta T3 home.",
+  "eb4b3a22d1f181ee": "Pasta onde os novos worktrees são criados, em qualquer unidade, como D:\\worktrees ou ~/worktrees. Os worktrees existentes ficam onde estão. Deixe vazio para usar a pasta Binturong home.",
   "c7d07d2bed742b25": "Redefinir o local dos worktrees para o padrão",
   "8711a1de99862971": "Diminuir {label}",
   "dc96c09cd7c6e3de": "{label} em dias",

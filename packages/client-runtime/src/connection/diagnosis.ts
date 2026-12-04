@@ -169,7 +169,9 @@ function steps(
   resolve: MFunctionType,
 ): string[] {
   const checkHost = resolve(
-    msg("On {host}, check Settings > Sharing & access or run `t3 connect status`.", { host }),
+    msg("On {host}, check Settings > Sharing & access or run `binturong connect status`.", {
+      host,
+    }),
   );
   switch (located.cause) {
     case "offline":
@@ -199,7 +201,7 @@ function steps(
               ),
             ),
         resolve(
-          msg("Or run `t3 auth connect-device approve {code}` on {host}.", {
+          msg("Or run `binturong auth connect-device approve {code}` on {host}.", {
             code: code ?? "<code>",
             host,
           }),
