@@ -22,6 +22,8 @@ export interface ProviderIcon {
     readonly fill?: { readonly light: string; readonly dark: string };
     readonly gradient?: ProviderIconGradient;
   }>;
+  /** A raster mark (data URI) for brands without a vector logo; drawn over the paths. */
+  readonly imageUrl?: string;
 }
 
 export interface ProviderIconGradient {

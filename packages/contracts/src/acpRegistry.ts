@@ -72,6 +72,15 @@ export const AcpRegistrySearchAgent = Schema.Struct({
   icon: Schema.NullOr(AcpRegistryUrl),
   distribution: AcpRegistryDistribution,
   integrity: AcpRegistryIntegrity,
+  // Set for curated entries: adding the agent creates a local ACP instance with this command.
+  localCommand: Schema.optional(
+    Schema.Struct({
+      commandPath: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+      commandArgs: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
+        Schema.isMaxLength(32),
+      ),
+    }),
+  ),
 });
 export type AcpRegistrySearchAgent = typeof AcpRegistrySearchAgent.Type;
 

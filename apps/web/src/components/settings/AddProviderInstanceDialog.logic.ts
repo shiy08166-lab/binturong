@@ -69,6 +69,29 @@ export function isConfiguredAcpRegistryAgent(
   });
 }
 
+/** Whether a local ACP instance already launches the given command, however it was added. */
+export function isConfiguredLocalAcpAgent(
+  instances: Readonly<Record<string, { readonly driver: string; readonly config?: unknown }>>,
+  commandPath: string,
+): boolean {
+  const command = commandPath.trim();
+  return Object.values(instances).some((instance) => {
+    if (
+      instance.driver !== "acpRegistry" ||
+      !instance.config ||
+      typeof instance.config !== "object"
+    ) {
+      return false;
+    }
+    const config = instance.config as Record<string, unknown>;
+    return (
+      config.source === "local" &&
+      typeof config.commandPath === "string" &&
+      config.commandPath.trim() === command
+    );
+  });
+}
+
 export function resolveWizardNavigation(
   currentStep: number,
   requestedStep: number,

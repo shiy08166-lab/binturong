@@ -1,6 +1,7 @@
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
+  LOCAL_ACP_DRIVERS,
 } from "@t3tools/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
@@ -31,6 +32,9 @@ export type BuiltInDriversEnv =
   | MuseDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
+  // Binturong's own agent and the other built-in local agents come first, so their default
+  // instances lead the provider lists.
+  ...LOCAL_ACP_DRIVERS,
   CodexDriver,
   ClaudeDriver,
   CursorDriver,

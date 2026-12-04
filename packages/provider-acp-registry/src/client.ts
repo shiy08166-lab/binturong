@@ -1,7 +1,120 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { defineProviderClient, type ProviderIcon } from "@t3tools/provider-core/client";
 
-import { AcpRegistrySettings } from "./settings.ts";
+import { type LocalAcpAgentDefinition, DSH_AGENT, HERMES_AGENT } from "./localAcpAgents.ts";
+import { AcpRegistrySettings, localAcpAgentSettingsSchema } from "./settings.ts";
+
+// DeepSeek's whale mark (Simple Icons, CC0). DSH is Binturong's own agent, so the icon
+// stays in DeepSeek blue in both themes.
+const DEEPSEEK_WHALE =
+  "M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829" +
+  "-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.21" +
+  "9-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84." +
+  "027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.3" +
+  "28.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13" +
+  "-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0" +
+  " 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.1" +
+  "75 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.7" +
+  "8.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.0" +
+  "95-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0" +
+  " 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3" +
+  ".101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.41" +
+  "6-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.0" +
+  "94-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 " +
+  "2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44" +
+  "a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0" +
+  " 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.75" +
+  "8a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254" +
+  "-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001." +
+  "782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45";
+
+// Hermes ships only a raster tile (its portrait mark), so it is embedded as a data URI.
+const HERMES_TILE =
+  "data:image/png;base64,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";
 
 export const acpRegistryClient = defineProviderClient({
   driverKind: ProviderDriverKind.make("acpRegistry"),
@@ -18,3 +131,34 @@ export const acpRegistryClient = defineProviderClient({
     ],
   },
 });
+
+const DSH_ICON: ProviderIcon = {
+  viewBox: "0 0 24 24",
+  fill: { light: "#4D6BFE", dark: "#4D6BFE" },
+  paths: [{ d: DEEPSEEK_WHALE }],
+};
+
+const HERMES_ICON: ProviderIcon = {
+  viewBox: "0 0 150 150",
+  fill: { light: "#1F1F1F", dark: "#F5F5F5" },
+  paths: [],
+  imageUrl: HERMES_TILE,
+};
+
+/**
+ * Every built-in local agent has a fixed slot with one local command, so its settings
+ * form is the local-command subset of the Registry form.
+ */
+const makeLocalAcpAgentClient = (agent: LocalAcpAgentDefinition, icon: ProviderIcon) =>
+  defineProviderClient({
+    driverKind: agent.driverKind,
+    label: agent.label,
+    settingsSchema: localAcpAgentSettingsSchema(agent),
+    icon,
+  });
+
+const dshClient = makeLocalAcpAgentClient(DSH_AGENT, DSH_ICON);
+const hermesClient = makeLocalAcpAgentClient(HERMES_AGENT, HERMES_ICON);
+
+/** Every built-in local agent's client, in list order. */
+export const LOCAL_ACP_AGENT_CLIENTS = [dshClient, hermesClient] as const;

@@ -317,12 +317,36 @@ export function AddProviderInstanceDialog({
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
-    const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
       (candidateLabel) => deriveInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel),
       nextLabel,
       existingIds,
     );
+    setHasAttemptedSubmit(false);
+    setWizardStep(1);
+    const localCommand = agent.localCommand;
+    if (localCommand !== undefined) {
+      // Curated entries open on the local command step with their command filled in.
+      setSelectedAcp(null);
+      setIsManualAcpConfiguration(true);
+      setIdentityByDriver((existing) =>
+        updateProviderIdentityDraft(existing, ACP_REGISTRY_DRIVER_KIND, {
+          label: nextLabel,
+          instanceIdOverride: nextInstanceId,
+        }),
+      );
+      setConfigByDriver((existing) => ({
+        ...existing,
+        [ACP_REGISTRY_DRIVER_KIND]: {
+          source: "local",
+          commandPath: localCommand.commandPath,
+          commandArgs: [...localCommand.commandArgs],
+        },
+      }));
+      setLocalEnvironment([]);
+      return;
+    }
+    const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     setSelectedAcp(agent);
     setIsManualAcpConfiguration(false);
     setIdentityByDriver((existing) =>
@@ -339,8 +363,6 @@ export function AddProviderInstanceDialog({
         ...(registryIconUrl ? { registryIconUrl } : {}),
       },
     }));
-    setHasAttemptedSubmit(false);
-    setWizardStep(1);
   };
 
   const handleManualAcpConfiguration = () => {

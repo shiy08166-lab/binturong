@@ -45,6 +45,15 @@ export function ProviderPackageIcon({
           )}
         </defs>
       ) : null}
+      {icon.imageUrl ? (
+        <image
+          href={icon.imageUrl}
+          width="100%"
+          height="100%"
+          preserveAspectRatio="xMidYMid meet"
+          data-icon-detail={icon.paths.length > 0 ? true : undefined}
+        />
+      ) : null}
       {icon.paths.map((path, index) => (
         <path
           key={path.d}

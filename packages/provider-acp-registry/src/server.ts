@@ -1,4 +1,8 @@
-export { AcpRegistryDriver, type AcpRegistryDriverEnv } from "./server/driver.ts";
+export {
+  AcpRegistryDriver,
+  LOCAL_ACP_DRIVERS,
+  type AcpRegistryDriverEnv,
+} from "./server/driver.ts";
 export {
   AcpRegistryAdapterV2Driver,
   type AcpRegistryAdapterV2DriverEnv,

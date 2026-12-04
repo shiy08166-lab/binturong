@@ -29,7 +29,10 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
+import {
+  isConfiguredAcpRegistryAgent,
+  isConfiguredLocalAcpAgent,
+} from "./AddProviderInstanceDialog.logic";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
@@ -114,6 +117,11 @@ export function useAcpRegistrySearch(environmentId: EnvironmentId, enabled: bool
       onPrepared: (agent: AcpRegistrySearchAgent) => void,
     ) => {
       if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+      // Curated entries are local commands: nothing to download, so the wizard opens directly.
+      if (agent.localCommand !== undefined) {
+        onPrepared(agent);
+        return;
+      }
       setPrepareError(null);
       setPreparingId(agent.id);
       const result = await prepareAgent({ environmentId, input: { agentId: agent.id } });
@@ -252,7 +260,11 @@ export function AcpRegistrySearchStep({
               {results.map((agent) => (
                 <AcpRegistryAgentRow
                   agent={agent}
-                  alreadyAdded={isConfiguredAcpRegistryAgent(providerInstances, agent.id)}
+                  alreadyAdded={
+                    agent.localCommand
+                      ? isConfiguredLocalAcpAgent(providerInstances, agent.localCommand.commandPath)
+                      : isConfiguredAcpRegistryAgent(providerInstances, agent.id)
+                  }
                   canAdd={canManageProviders && preparingId === null}
                   isPreparing={preparingId === agent.id}
                   key={agent.id}

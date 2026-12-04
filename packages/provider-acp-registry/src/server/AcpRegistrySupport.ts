@@ -7,12 +7,19 @@ import {
   type AcpRegistryManagedBinaryUninstallResult,
   type AcpRegistryPrepareInput,
   type AcpRegistryPrepareResult,
+  type AcpRegistrySearchAgent,
   type AcpRegistrySearchInput,
   type AcpRegistrySearchResult,
   type AcpRegistryDistribution as AcpRegistryDistributionKind,
 } from "@t3tools/contracts";
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
+import {
+  ACP_REGISTRY_SEARCH_ALIASES,
+  CURATED_ACP_AGENTS,
+  curatedSearchRank,
+} from "../curatedAcpAgents.ts";
+import { type NpmWrapperResolution, unwrapWindowsNpmWrapper } from "./localAcpCommand.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -625,15 +632,17 @@ function searchRank(agent: AcpRegistryAgent, query: string): number | undefined 
 
   const id = agent.id.toLowerCase();
   const name = agent.name.toLowerCase();
+  const aliases = (ACP_REGISTRY_SEARCH_ALIASES[agent.id] ?? []).join(" ").toLowerCase();
   const authors = (agent.authors ?? []).join(" ").toLowerCase();
   const description = agent.description.toLowerCase();
   const terms = normalized.split(/\s+/u);
   if (id === normalized || name === normalized) return 0;
   if (id.startsWith(normalized) || name.startsWith(normalized)) return 10;
 
-  const identityTokens = `${id} ${name}`.split(/[^a-z0-9]+/u).filter(Boolean);
+  const identityTokens = `${id} ${name} ${aliases}`.split(/[^a-z0-9]+/u).filter(Boolean);
   if (terms.every((term) => identityTokens.some((token) => token.startsWith(term)))) return 20;
-  if (terms.every((term) => id.includes(term) || name.includes(term))) return 30;
+  if (terms.every((term) => id.includes(term) || name.includes(term) || aliases.includes(term)))
+    return 30;
   if (terms.every((term) => authors.includes(term))) return 40;
   if (terms.every((term) => `${id} ${name} ${authors} ${description}`.includes(term))) return 50;
   return undefined;
@@ -1664,22 +1673,76 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const search: AcpRegistryCatalog["Service"]["search"] = Effect.fn("AcpRegistryCatalog.search")(
     function* (input) {
       const registry = yield* recentRegistry();
-      const ranked = registry.agents.flatMap((agent) => {
-        const distribution = resolveAcpRegistryDistribution({
-          agent,
-          preference: "auto",
-          platformTarget,
-        });
-        const rank = searchRank(agent, input.query);
-        const packageManager =
-          distribution === undefined ? undefined : packageManagerFor(distribution.kind);
-        const packageManagerAvailable =
-          packageManager === undefined ||
-          resolveExecutable(packageManager, platform, hostEnvironment) !== undefined;
-        return distribution === undefined || rank === undefined || !packageManagerAvailable
+      const curatedRanking = CURATED_ACP_AGENTS.flatMap((agent) => {
+        const rank = curatedSearchRank(agent, input.query);
+        return rank === undefined
           ? []
-          : [{ agent, distribution, rank }];
+          : [
+              {
+                rank,
+                agent: {
+                  id: agent.id,
+                  name: agent.name,
+                  version: agent.version,
+                  description: agent.description,
+                  authors: [],
+                  license: null,
+                  website: agent.website,
+                  repository: null,
+                  icon: null,
+                  distribution: "npx",
+                  integrity: "registry",
+                  localCommand: {
+                    commandPath: agent.localCommand.commandPath,
+                    commandArgs: [...agent.localCommand.commandArgs],
+                  },
+                } satisfies AcpRegistrySearchAgent,
+              },
+            ];
       });
+      const curatedIds = new Set(curatedRanking.map((entry) => entry.agent.id));
+      const ranked: Array<{ rank: number; agent: AcpRegistrySearchAgent }> = [
+        ...registry.agents.flatMap((agent) => {
+          // A curated entry replaces the registry's own listing of the same agent.
+          if (curatedIds.has(agent.id)) return [];
+          const distribution = resolveAcpRegistryDistribution({
+            agent,
+            preference: "auto",
+            platformTarget,
+          });
+          const rank = searchRank(agent, input.query);
+          const packageManager =
+            distribution === undefined ? undefined : packageManagerFor(distribution.kind);
+          const packageManagerAvailable =
+            packageManager === undefined ||
+            resolveExecutable(packageManager, platform, hostEnvironment) !== undefined;
+          return distribution === undefined || rank === undefined || !packageManagerAvailable
+            ? []
+            : [
+                {
+                  rank,
+                  agent: {
+                    id: agent.id,
+                    name: agent.name,
+                    version: agent.version,
+                    description: agent.description,
+                    authors: agent.authors ?? [],
+                    license: agent.license ?? null,
+                    website: agent.website ?? null,
+                    repository: agent.repository ?? null,
+                    icon: agent.icon ?? null,
+                    distribution: distribution.kind,
+                    integrity:
+                      distribution.kind === "binary" &&
+                      distribution.binaryTarget?.sha256 !== undefined
+                        ? "sha256"
+                        : "registry",
+                  } satisfies AcpRegistrySearchAgent,
+                },
+              ];
+        }),
+        ...curatedRanking,
+      ];
       ranked.sort(
         (left, right) =>
           left.rank - right.rank ||
@@ -1688,22 +1751,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       );
       const limit = input.limit ?? DEFAULT_SEARCH_LIMIT;
       return {
-        agents: ranked.slice(0, limit).map(({ agent, distribution }) => ({
-          id: agent.id,
-          name: agent.name,
-          version: agent.version,
-          description: agent.description,
-          authors: agent.authors ?? [],
-          license: agent.license ?? null,
-          website: agent.website ?? null,
-          repository: agent.repository ?? null,
-          icon: agent.icon ?? null,
-          distribution: distribution.kind,
-          integrity:
-            distribution.kind === "binary" && distribution.binaryTarget?.sha256 !== undefined
-              ? "sha256"
-              : "registry",
-        })),
+        agents: ranked.slice(0, limit).map((entry) => entry.agent),
       } satisfies AcpRegistrySearchResult;
     },
   );
@@ -1734,6 +1782,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const npmWrapperResolutionFor = (environment: NodeJS.ProcessEnv): NpmWrapperResolution => ({
+    platform,
+    resolveExecutable: (command) => resolveExecutable(command, platform, environment),
+    fileSystem,
+    path,
+  });
+
   const validateLocalExecutable = (command: string) =>
     platform === "win32" && /\.(?:cmd|bat)$/iu.test(command)
       ? Effect.fail(
@@ -1750,7 +1805,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       if (settings.source === "local") {
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
-        const executable = resolveExecutable(command, platform, environment ?? hostEnvironment);
+        const env = environment ?? hostEnvironment;
+        // npm's `.cmd` wrappers are rewritten to `node.exe <script>` before they count as commands.
+        const launched = yield* unwrapWindowsNpmWrapper(
+          { commandPath: command, commandArgs: settings.commandArgs },
+          npmWrapperResolutionFor(env),
+        );
+        const executable = resolveExecutable(launched.commandPath, platform, env);
         if (executable !== undefined) yield* validateLocalExecutable(executable);
         return executable === undefined
           ? ({
@@ -1873,7 +1934,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           });
         }
         const env = environment ?? hostEnvironment;
-        const command = resolveExecutable(executable, platform, env);
+        // npm's `.cmd` wrappers are rewritten to `node.exe <script>` so they spawn without a shell.
+        const launched = yield* unwrapWindowsNpmWrapper(
+          { commandPath: executable, commandArgs: settings.commandArgs },
+          npmWrapperResolutionFor(env),
+        );
+        const command = resolveExecutable(launched.commandPath, platform, env);
         if (command === undefined) {
           return yield* new AcpRegistryError({
             reason: "runner_unavailable",
@@ -1883,7 +1949,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         yield* validateLocalExecutable(command);
         return {
           distribution: "local",
-          spawn: { command, args: settings.commandArgs, cwd, env, shell: false },
+          spawn: { command, args: launched.commandArgs, cwd, env, shell: false },
         } satisfies ResolvedAcpRegistryAgent;
       }
       const agentId = settings.agentId.trim();

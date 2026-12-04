@@ -9,6 +9,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities, resolveSelectableModel } from "@t3tools/shared/model";
+import { isAcpSessionDriver } from "./acpSessionDrivers";
 
 const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
@@ -20,6 +21,8 @@ const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
   "cursor",
   "pi",
   "acpRegistry",
+  "dsh",
+  "hermes",
 ]);
 
 // These drivers discover models at runtime, so a refresh can briefly omit a model the user chose.
@@ -33,7 +36,7 @@ export function isRuntimeModelDefaultAlias(
   model: string | null | undefined,
 ): boolean {
   return (
-    (provider === "antigravity" || provider === "acpRegistry") &&
+    (provider === "antigravity" || isAcpSessionDriver(provider)) &&
     model === DEFAULT_MODEL_BY_PROVIDER[provider]
   );
 }

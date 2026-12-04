@@ -17,6 +17,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { isAcpSessionDriver } from "../../acpSessionDrivers";
 import { isWebUrl } from "../../browser/webUrl";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
@@ -68,7 +69,7 @@ export function ProviderAuthenticationSection({
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && auth?.phase === "succeeded");
   const isDiscovering =
-    provider.driver === "acpRegistry" &&
+    isAcpSessionDriver(provider.driver) &&
     !active &&
     !signedIn &&
     !query.error &&

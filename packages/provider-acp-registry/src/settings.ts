@@ -2,6 +2,13 @@ import { CustomModelSetting, TrimmedString, makeProviderSettingsSchema } from "@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import {
+  DSH_AGENT,
+  type LocalAcpAgentDefinition,
+  HERMES_AGENT,
+  LOCAL_ACP_AGENTS,
+} from "./localAcpAgents.ts";
+
 export const AcpRegistryDistributionPreference = Schema.Literals(["auto", "binary", "npx", "uvx"]);
 export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPreference.Type;
 
@@ -68,3 +75,78 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+export type LocalAcpAgentSettings = ReturnType<typeof makeLocalAcpAgentSettingsSchema>["Type"];
+
+/**
+ * Settings of a built-in local ACP agent (DSH, Hermes, …). The form shows the executable
+ * only; the arguments that start the ACP server stay fixed.
+ */
+export function makeLocalAcpAgentSettingsSchema(agent: LocalAcpAgentDefinition) {
+  return makeProviderSettingsSchema(
+    {
+      enabled: Schema.Boolean.pipe(
+        Schema.withDecodingDefault(Effect.succeed(true)),
+        Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      ),
+      commandPath: TrimmedString.pipe(
+        Schema.withDecodingDefault(Effect.succeed(agent.commandPath)),
+        Schema.annotateKey({
+          title: agent.executableTitle,
+          description: agent.executableDescription,
+          providerSettingsForm: { placeholder: agent.commandPath },
+        }),
+      ),
+      commandArgs: Schema.Array(Schema.String).pipe(
+        Schema.withDecodingDefault(Effect.succeed([...agent.commandArgs])),
+        Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      ),
+      authMethodId: TrimmedString.pipe(
+        Schema.withDecodingDefault(Effect.succeed("")),
+        Schema.annotateKey({
+          title: "Authentication method",
+          description:
+            "Optional ACP authentication method ID. By default, the first agent-managed method is selected.",
+          providerSettingsForm: { placeholder: "auto", clearWhenEmpty: "omit" },
+        }),
+      ),
+      customModels: Schema.Array(CustomModelSetting).pipe(
+        Schema.withDecodingDefault(Effect.succeed([])),
+        Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+      ),
+    },
+    {
+      order: ["commandPath", "authMethodId"],
+    },
+  );
+}
+
+const settingsSchemaByAgent = new Map(
+  LOCAL_ACP_AGENTS.map(
+    (agent) => [agent.driverKind, makeLocalAcpAgentSettingsSchema(agent)] as const,
+  ),
+);
+
+/** The one settings schema instance of an agent from {@link LOCAL_ACP_AGENTS}. */
+export function localAcpAgentSettingsSchema(
+  agent: LocalAcpAgentDefinition,
+): ReturnType<typeof makeLocalAcpAgentSettingsSchema> {
+  const schema = settingsSchemaByAgent.get(agent.driverKind);
+  if (!schema) throw new Error(`No local ACP agent settings for driver ${agent.driverKind}`);
+  return schema;
+}
+
+export const DshSettings = localAcpAgentSettingsSchema(DSH_AGENT);
+export const HermesSettings = localAcpAgentSettingsSchema(HERMES_AGENT);
+
+/** A built-in agent always runs as a local ACP command; the Registry fields never apply to it. */
+export const localAcpSettingsToAcpRegistrySettings = (
+  settings: LocalAcpAgentSettings,
+): AcpRegistrySettings => ({
+  ...settings,
+  source: "local",
+  agentId: "",
+  distribution: "auto",
+});
+
+export { isLocalAcpAgentDriver } from "./localAcpAgents.ts";

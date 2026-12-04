@@ -9,7 +9,12 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { AcpRegistrySettings } from "../settings.ts";
+import {
+  AcpRegistrySettings,
+  type LocalAcpAgentSettings,
+  localAcpAgentSettingsSchema,
+} from "../settings.ts";
+import { DSH_AGENT, HERMES_AGENT, type LocalAcpAgentDefinition } from "../localAcpAgents.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -28,6 +33,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+import type { LocalAcpCommandResolutionEnv } from "./localAcpCommand.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -63,6 +69,7 @@ import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
+import { resolveLocalAcpSettings } from "./localAcpCommand.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -128,10 +135,8 @@ export function updateAcpRegistryEnrichmentCache(input: {
   };
 }
 const EMPTY_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
-const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
-  provider: DRIVER_KIND,
-  packageName: null,
-});
+const makeMaintenance = (provider: ProviderDriverKind) =>
+  makeManualOnlyProviderMaintenanceCapabilities({ provider, packageName: null });
 
 const makeUnsupportedTextGeneration = (): ProviderTextGeneration => {
   const unsupported = (operation: string) =>
@@ -139,6 +144,24 @@ const makeUnsupportedTextGeneration = (): ProviderTextGeneration => {
       new TextGenerationError({
         operation,
         detail: "ACP Registry instances do not provide application text generation.",
+      }),
+    );
+  return {
+    generateCommitMessage: () => unsupported("generateCommitMessage"),
+    generatePrContent: () => unsupported("generatePrContent"),
+    generateBranchName: () => unsupported("generateBranchName"),
+    generateThreadTitle: () => unsupported("generateThreadTitle"),
+    generateReviewGuide: () => unsupported("generateReviewGuide"),
+    generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
+  };
+};
+
+const makeLocalAcpTextGeneration = (label: string): ProviderTextGeneration => {
+  const unsupported = (operation: string) =>
+    Effect.fail(
+      new TextGenerationError({
+        operation,
+        detail: `${label} does not provide application text generation.`,
       }),
     );
   return {
@@ -278,6 +301,8 @@ interface SnapshotIdentity {
 function baseSnapshot(
   input: SnapshotIdentity & {
     readonly settings: AcpRegistrySettings;
+    /** Set by DSH, which shares this machinery with the Registry agent. */
+    readonly driverKind?: ProviderDriverKind;
     readonly checkedAt: string;
     readonly installed: boolean;
     readonly version: string | null;
@@ -296,7 +321,7 @@ function baseSnapshot(
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
   return {
     instanceId: input.instanceId,
-    driver: DRIVER_KIND,
+    driver: input.driverKind ?? DRIVER_KIND,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     ...(iconUrl ? { iconUrl } : {}),
@@ -430,8 +455,15 @@ function applyAcpRegistryUrlAuthAction(
 }
 
 const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitialSnapshot")(
-  function* (input: SnapshotIdentity & { readonly settings: AcpRegistrySettings }) {
+  function* (
+    input: SnapshotIdentity & {
+      readonly settings: AcpRegistrySettings;
+      readonly label?: string;
+      readonly driverKind?: ProviderDriverKind;
+    },
+  ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const label = input.label ?? "ACP Registry";
     return baseSnapshot({
       ...input,
       checkedAt,
@@ -440,8 +472,8 @@ const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitia
       status: "warning",
       auth: { status: "unknown" },
       message: input.settings.enabled
-        ? "Checking ACP Registry agent readiness..."
-        : "ACP Registry is disabled in Binturong settings.",
+        ? `Checking ${label} agent readiness...`
+        : `${label} is disabled in Binturong settings.`,
     });
   },
 );
@@ -449,6 +481,8 @@ const buildInitialAcpRegistrySnapshot = Effect.fn("AcpRegistryDriver.buildInitia
 export function buildCheckedAcpRegistrySnapshot(
   input: SnapshotIdentity & {
     readonly settings: AcpRegistrySettings;
+    readonly label?: string;
+    readonly driverKind?: ProviderDriverKind;
     readonly checkedAt: string;
     readonly inspection:
       | AcpRegistrySupport.AcpRegistryInspection
@@ -516,6 +550,8 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
       readonly settings: AcpRegistrySettings;
       readonly cwd: string;
       readonly environment: NodeJS.ProcessEnv;
+      readonly label?: string;
+      readonly driverKind?: ProviderDriverKind;
     },
     probeConfiguration: AcpRegistryConfigurationProbe<Requirements>,
   ): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog | Requirements> {
@@ -531,7 +567,7 @@ export const checkAcpRegistryProviderStatus = Effect.fn("AcpRegistryDriver.check
         checkedAt,
         inspection: {
           status: "failed",
-          message: `Could not inspect ACP Registry agent: ${inspected.failure.message}`,
+          message: `Could not inspect ${input.label ?? "ACP Registry"} agent: ${inspected.failure.message}`,
         },
       });
     }
@@ -572,6 +608,8 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
   input: SnapshotIdentity & {
     readonly settings: AcpRegistrySettings;
     readonly environment: NodeJS.ProcessEnv;
+    readonly label?: string;
+    readonly driverKind?: ProviderDriverKind;
   },
 ): Effect.fn.Return<ServerProvider, never, AcpRegistrySupport.AcpRegistryCatalog> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -586,7 +624,7 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
     inspection: Result.isFailure(inspected)
       ? {
           status: "failed",
-          message: `Could not inspect ACP Registry agent: ${inspected.failure.message}`,
+          message: `Could not inspect ${input.label ?? "ACP Registry"} agent: ${inspected.failure.message}`,
         }
       : inspected.success,
   });
@@ -603,22 +641,45 @@ export type AcpRegistryDriverEnv =
   | Digest.Digest
   | ProviderHost.ProviderHost;
 
-export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
-  driverKind: DRIVER_KIND,
+interface AcpSessionDriverDefinition<Config> {
+  readonly driverKind: ProviderDriverKind;
+  readonly displayName: string;
+  /** The name the provider's own messages use. */
+  readonly label: string;
+  readonly supportsMultipleInstances: boolean;
+  readonly hasDefaultInstance: boolean;
+  readonly configSchema: Schema.Codec<Config, unknown>;
+  readonly defaultConfig: () => Config;
+  /** Turns the saved settings into the local ACP command this environment can launch. */
+  readonly resolveSettings: (
+    config: Config,
+    environment: NodeJS.ProcessEnv,
+  ) => Effect.Effect<AcpRegistrySettings, never, LocalAcpCommandResolutionEnv>;
+  readonly textGeneration: ProviderTextGeneration;
+}
+
+/**
+ * One implementation for every agent that speaks ACP: Registry agents and the built-in
+ * local agents. Only the identity and the settings defaults differ between them.
+ */
+const makeAcpSessionDriver = <Config>(
+  definition: AcpSessionDriverDefinition<Config>,
+): ProviderDriver<Config, AcpRegistryDriverEnv | LocalAcpCommandResolutionEnv> => ({
+  driverKind: definition.driverKind,
   metadata: {
-    displayName: "ACP Registry",
-    supportsMultipleInstances: true,
-    hasDefaultInstance: false,
+    displayName: definition.displayName,
+    supportsMultipleInstances: definition.supportsMultipleInstances,
+    hasDefaultInstance: definition.hasDefaultInstance,
   },
-  configSchema: AcpRegistrySettings,
-  defaultConfig: () => decodeSettings({}),
-  create: Effect.fn("AcpRegistryDriver.create")(function* ({
+  configSchema: definition.configSchema,
+  defaultConfig: definition.defaultConfig,
+  create: Effect.fn("AcpSessionDriver.create")(function* ({
     instanceId,
     displayName,
     accentColor,
     environment,
     enabled,
-    config,
+    config: rawConfig,
   }) {
     const catalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
     const runtimeCoordinator = yield* Effect.serviceOption(
@@ -638,7 +699,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const hostEnvironment = yield* HostProcess.Environment;
     const host = yield* ProviderHost.ProviderHost;
     const continuationIdentity = defaultProviderContinuationIdentity({
-      driverKind: DRIVER_KIND,
+      driverKind: definition.driverKind,
       instanceId,
     });
     const identity = {
@@ -647,11 +708,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       accentColor,
       continuationKey: continuationIdentity.continuationKey,
     };
-    const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       hostEnvironment,
     );
+    const config = yield* definition.resolveSettings(rawConfig, processEnvironment);
+    const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -663,9 +725,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
-            driver: DRIVER_KIND,
+            driver: definition.driverKind,
             instanceId,
-            detail: "Failed to build ACP Registry orchestration adapter.",
+            detail: `Failed to build the ${definition.label} orchestration adapter.`,
             cause,
           }),
       ),
@@ -674,6 +736,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       ...identity,
       settings: effectiveConfig,
       environment: processEnvironment,
+      label: definition.label,
+      driverKind: definition.driverKind,
     };
     const confirmedAuthentication =
       yield* AcpRegistryAuthenticationState.makeAcpRegistryAuthenticationState({
@@ -811,7 +875,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const snapshot = yield* makeManagedServerProvider<
       ProviderSnapshotSettings<AcpRegistrySettings>
     >({
-      resolveMaintenance: () => Effect.succeed(MAINTENANCE),
+      resolveMaintenance: () => Effect.succeed(makeMaintenance(definition.driverKind)),
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
@@ -916,9 +980,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
-            driver: DRIVER_KIND,
+            driver: definition.driverKind,
             instanceId,
-            detail: "Failed to build the ACP Registry provider snapshot.",
+            detail: `Failed to build the ${definition.label} provider snapshot.`,
             cause,
           }),
       ),
@@ -987,7 +1051,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
     return {
       instanceId,
-      driverKind: DRIVER_KIND,
+      driverKind: definition.driverKind,
       continuationIdentity,
       displayName,
       accentColor,
@@ -1005,7 +1069,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.andThen(liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache)),
       ),
       orchestrationAdapter,
-      textGeneration: makeUnsupportedTextGeneration(),
+      textGeneration: definition.textGeneration,
       acpSessionManagement: {
         listSessions: ({ cwd, cursor }) =>
           provideAcpManagementServices(
@@ -1100,4 +1164,46 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       },
     } satisfies ProviderInstance;
   }),
+});
+
+export const AcpRegistryDriver: ProviderDriver<
+  AcpRegistrySettings,
+  AcpRegistryDriverEnv | LocalAcpCommandResolutionEnv
+> = makeAcpSessionDriver<AcpRegistrySettings>({
+  driverKind: DRIVER_KIND,
+  displayName: "ACP Registry",
+  label: "ACP Registry",
+  supportsMultipleInstances: true,
+  hasDefaultInstance: false,
+  configSchema: AcpRegistrySettings,
+  defaultConfig: () => decodeSettings({}),
+  resolveSettings: (config) => Effect.succeed(config),
+  textGeneration: makeUnsupportedTextGeneration(),
+});
+
+/**
+ * Every built-in local agent (DSH, Hermes) gets a default instance with a
+ * fixed command, so the user never has to pick a Registry agent or type the command. The
+ * ACP machinery is the Registry's; only the identity and the settings defaults differ.
+ */
+const makeLocalAcpSessionDriver = (agent: LocalAcpAgentDefinition) => {
+  const configSchema = localAcpAgentSettingsSchema(agent);
+  const decode = Schema.decodeSync(configSchema);
+  return makeAcpSessionDriver<LocalAcpAgentSettings>({
+    driverKind: agent.driverKind,
+    displayName: agent.label,
+    label: agent.label,
+    supportsMultipleInstances: false,
+    hasDefaultInstance: true,
+    configSchema,
+    defaultConfig: () => decode({}),
+    resolveSettings: resolveLocalAcpSettings,
+    textGeneration: makeLocalAcpTextGeneration(agent.label),
+  });
 };
+
+const DshDriver = makeLocalAcpSessionDriver(DSH_AGENT);
+const HermesDriver = makeLocalAcpSessionDriver(HERMES_AGENT);
+
+/** Every built-in local agent, in list order. */
+export const LOCAL_ACP_DRIVERS = [DshDriver, HermesDriver] as const;

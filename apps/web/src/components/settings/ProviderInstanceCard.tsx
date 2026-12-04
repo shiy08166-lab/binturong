@@ -39,6 +39,7 @@ import {
   toCustomModelSetting,
 } from "@t3tools/shared/model";
 import { cn } from "../../lib/utils";
+import { isAcpSessionDriver } from "../../acpSessionDrivers";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { normalizeProviderAccentColor } from "../../providerInstances";
@@ -1474,7 +1475,9 @@ export function ProviderInstanceCard({
           />
         </div>
       </SettingsSection>
-      {environmentId !== undefined && liveProvider?.driver === "acpRegistry" ? (
+      {environmentId !== undefined &&
+      liveProvider !== undefined &&
+      isAcpSessionDriver(liveProvider.driver) ? (
         <AcpSessionManagementSection
           environmentId={environmentId}
           instanceId={instanceId}

@@ -43,6 +43,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import { isLocalAcpAgentDriver } from "@t3tools/provider-acp-registry/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
@@ -502,7 +503,9 @@ function selectionSupportsTextGeneration(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
+  const driver = settings.providerInstances[selection.instanceId]?.driver;
+  // Agents that speak only through their own session (ACP) generate no application text.
+  return driver !== ACP_REGISTRY_DRIVER && !isLocalAcpAgentDriver(driver);
 }
 
 type DriverAllowed = (driver: ProviderDriverKind) => boolean;

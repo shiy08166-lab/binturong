@@ -27,6 +27,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
+import { isLocalAcpAgentDriver } from "@t3tools/provider-acp-registry/settings";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
@@ -203,7 +204,12 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
     );
   }
 
-  if (provider.driver === ProviderDriverKind.make("acpRegistry")) {
+  // Built-in local agents run the same ACP machinery as a Registry agent, so they keep
+  // their learned models too.
+  if (
+    provider.driver === ProviderDriverKind.make("acpRegistry") ||
+    isLocalAcpAgentDriver(provider.driver)
+  ) {
     // Only completed ACP discovery provides nativeSessions and inventory; placeholder probes cannot establish auth for agents without sign-in.
     return !(
       provider.installed &&
