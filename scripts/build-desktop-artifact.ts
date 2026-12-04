@@ -2974,6 +2974,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.npmRebuild = false;
     buildConfig.nsis = {
       differentialPackage: true,
+      // Assisted install so the user can pick a drive; still per-user by default.
+      oneClick: false,
+      allowToChangeInstallationDirectory: true,
       include: "apps/desktop/resources/installer.nsh",
     };
     const winConfig: Record<string, unknown> = {
