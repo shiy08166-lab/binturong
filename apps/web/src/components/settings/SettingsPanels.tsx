@@ -2539,6 +2539,27 @@ export function AboutSettingsPanel() {
             </Button>
           }
         />
+        <SettingsRow
+          title={gt("Credits")}
+          description={gt(
+            "Binturong is built on T3 Code, an MIT-licensed app by T3 Tools. Thank you for the foundation.",
+          )}
+          control={
+            <Button
+              render={
+                <a
+                  href="https://github.com/pingdotgg/t3code"
+                  target="_blank"
+                  rel="noreferrer noopener"
+                />
+              }
+              size="sm"
+              variant="outline"
+            >
+              <T>View project</T>
+            </Button>
+          }
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );
