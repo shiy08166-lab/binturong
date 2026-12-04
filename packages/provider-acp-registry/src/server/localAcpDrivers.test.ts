@@ -4,13 +4,7 @@ import * as Schema from "effect/Schema";
 import { DshSettings, HermesSettings, localAcpSettingsToAcpRegistrySettings } from "../settings.ts";
 import { LOCAL_ACP_AGENTS } from "../localAcpAgents.ts";
 
-import {
-  AcpRegistryDriver,
-  buildCheckedAcpRegistrySnapshot,
-  DshDriver,
-  HermesDriver,
-  LOCAL_ACP_DRIVERS,
-} from "./driver.ts";
+import { AcpRegistryDriver, buildCheckedAcpRegistrySnapshot, LOCAL_ACP_DRIVERS } from "./driver.ts";
 import {
   ACP_REGISTRY_SEARCH_ALIASES,
   CURATED_ACP_AGENTS,
@@ -20,6 +14,7 @@ import {
 const decodeDshSettings = Schema.decodeSync(DshSettings);
 const decodeHermesSettings = Schema.decodeSync(HermesSettings);
 const DSH_DRIVER_KIND = ProviderDriverKind.make("dsh");
+const [DshDriver, HermesDriver] = LOCAL_ACP_DRIVERS;
 const identity = {
   instanceId: ProviderInstanceId.make("dsh"),
   displayName: "DSH",
