@@ -68,9 +68,9 @@ const sourceTreeIconFileNames = {
     universalPng: "blueprint-universal-1024.png",
   },
   prod: {
-    ico: "t3-black-windows.ico",
-    macPng: "black-macos-1024.png",
-    universalPng: "black-universal-1024.png",
+    ico: "binturong-windows.ico",
+    macPng: "binturong-macos-1024.png",
+    universalPng: "binturong-universal-1024.png",
   },
 } as const;
 
