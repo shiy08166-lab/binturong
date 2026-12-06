@@ -6012,16 +6012,7 @@
   ],
   "216ab7514aea1d61": "Start without an agent",
   "501ce2d99da8bfd1": "Set up one agent to start.",
-  "9986f00301e40b12": [
-    "Binturong collects anonymous usage data to improve the app. To opt out, see the",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
-    "."
-  ],
+  "5c0e269fe437d081": "Binturong does not send telemetry or crash reports to third-party servers.",
   "b33f35083757b42c": [
     "See the",
     " ",

@@ -6011,16 +6011,7 @@
   ],
   "216ab7514aea1d61": "Ohne Agenten starten",
   "501ce2d99da8bfd1": "Richte einen Agenten ein, um zu starten.",
-  "9986f00301e40b12": [
-    "Binturong erfasst anonyme Nutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Datenschutzerklärung"
-    },
-    "."
-  ],
+  "5c0e269fe437d081": "Binturong sendet keine Telemetrie- oder Absturzberichte an Drittanbieter-Server.",
   "b33f35083757b42c": [
     "Siehe",
     " ",

@@ -6011,16 +6011,7 @@
   ],
   "216ab7514aea1d61": "Commencer sans agent",
   "501ce2d99da8bfd1": "Configurez un agent pour commencer.",
-  "9986f00301e40b12": [
-    "Binturong collecte des données d’utilisation anonymes pour améliorer l’app. Pour vous désinscrire, consultez la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "politique de confidentialité"
-    },
-    "."
-  ],
+  "5c0e269fe437d081": "Binturong n'envoie aucune télémétrie ni rapport de plantage à des serveurs tiers.",
   "b33f35083757b42c": [
     "Consultez la",
     " ",

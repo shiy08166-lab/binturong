@@ -6011,16 +6011,7 @@
   ],
   "216ab7514aea1d61": "Starta utan agent",
   "501ce2d99da8bfd1": "Konfigurera en agent för att starta.",
-  "9986f00301e40b12": [
-    "Binturong samlar in anonym användningsdata för att förbättra appen. Se",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "integritetspolicyn"
-    },
-    " för att välja bort det."
-  ],
+  "5c0e269fe437d081": "Binturong skickar ingen telemetri eller kraschrapporter till tredjepartsservrar.",
   "b33f35083757b42c": [
     "Se",
     " ",
