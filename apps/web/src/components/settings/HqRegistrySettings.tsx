@@ -915,83 +915,82 @@ export function HqRegistrySettingsPanel() {
         <SettingsRow
           title={gt("New instance")}
           description={gt("Point one running session of a contact into HQ.")}
-          control={
-            <div className="flex items-center gap-2">
-              <Select
-                value={newContextAgentKey}
-                onValueChange={(value) => setNewContextAgentKey(String(value))}
-              >
-                <SelectTrigger size="sm" className="w-36" aria-label={gt("Instance contact")}>
-                  <SelectValue>
-                    {(value: string | null) =>
-                      registry.agents.find((agent) => agent.key === value)?.name ?? m(NO_AGENT)
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {registry.agents.map((agent) => (
-                    <SelectItem key={agent.key} value={agent.key}>
-                      {agent.name}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Input
-                aria-label={gt("Instance name")}
-                className="w-36"
-                value={newContextName}
-                placeholder={gt("Instance name")}
-                onChange={(event) => setNewContextName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addContext();
-                }}
-              />
-              <Input
-                aria-label={gt("Instance thread id")}
-                className="w-44"
-                value={newContextThread}
-                placeholder={gt("Instance thread id")}
-                onChange={(event) => setNewContextThread(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addContext();
-                }}
-              />
-              <Input
-                aria-label={gt("Instance workdir")}
-                className="w-36"
-                value={newContextWorkdir}
-                placeholder={gt("Instance workdir")}
-                onChange={(event) => setNewContextWorkdir(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addContext();
-                }}
-              />
-              <Input
-                aria-label={gt("Instance branch")}
-                className="w-32"
-                value={newContextBranch}
-                placeholder={gt("Instance branch")}
-                onChange={(event) => setNewContextBranch(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addContext();
-                }}
-              />
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                disabled={
-                  newContextName.trim().length === 0 ||
-                  newContextThread.trim().length === 0 ||
-                  newContextAgentKey.length === 0
-                }
-                onClick={addContext}
-              >
-                {gt("Add")}
-              </Button>
-            </div>
-          }
-        />
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={newContextAgentKey}
+              onValueChange={(value) => setNewContextAgentKey(String(value))}
+            >
+              <SelectTrigger size="sm" className="w-36" aria-label={gt("Instance contact")}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    registry.agents.find((agent) => agent.key === value)?.name ?? m(NO_AGENT)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {registry.agents.map((agent) => (
+                  <SelectItem key={agent.key} value={agent.key}>
+                    {agent.name}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Input
+              aria-label={gt("Instance name")}
+              className="w-36"
+              value={newContextName}
+              placeholder={gt("Instance name")}
+              onChange={(event) => setNewContextName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addContext();
+              }}
+            />
+            <Input
+              aria-label={gt("Instance thread id")}
+              className="w-44"
+              value={newContextThread}
+              placeholder={gt("Instance thread id")}
+              onChange={(event) => setNewContextThread(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addContext();
+              }}
+            />
+            <Input
+              aria-label={gt("Instance workdir")}
+              className="w-36"
+              value={newContextWorkdir}
+              placeholder={gt("Instance workdir")}
+              onChange={(event) => setNewContextWorkdir(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addContext();
+              }}
+            />
+            <Input
+              aria-label={gt("Instance branch")}
+              className="w-32"
+              value={newContextBranch}
+              placeholder={gt("Instance branch")}
+              onChange={(event) => setNewContextBranch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addContext();
+              }}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={
+                newContextName.trim().length === 0 ||
+                newContextThread.trim().length === 0 ||
+                newContextAgentKey.length === 0
+              }
+              onClick={addContext}
+            >
+              {gt("Add")}
+            </Button>
+          </div>
+        </SettingsRow>
       </SettingsSection>
       <SettingsSection id="hq-internal-bus" title={gt("Internal bus")}>
         {registry.contexts.length === 0 ? (
@@ -1025,104 +1024,101 @@ export function HqRegistrySettingsPanel() {
           description={gt(
             "Message, delegate or report between instances of the same contact identity; cross-identity sends are refused.",
           )}
-          control={
-            <div className="flex items-center gap-2">
-              <Select
-                value={busFromId}
-                onValueChange={(value) => {
-                  setBusFromId(String(value));
-                  setBusToId("");
-                }}
-              >
-                <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus sender")}>
-                  <SelectValue>
-                    {(value: string | null) =>
-                      registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_NO_FROM)
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {registry.contexts.map((context) => (
-                    <SelectItem key={context.id} value={context.id}>
-                      {context.id}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Select value={busToId} onValueChange={(value) => setBusToId(String(value))}>
-                <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus recipient")}>
-                  <SelectValue>
-                    {(value: string | null) =>
-                      value === null || value.length === 0
-                        ? m(BUS_BROADCAST)
-                        : (registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_BROADCAST))
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="">{m(BUS_BROADCAST)}</SelectItem>
-                  {busTargets.map((context) => (
-                    <SelectItem key={context.id} value={context.id}>
-                      {context.id}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Select
-                value={busKind}
-                onValueChange={(value) => setBusKind(value as HqInternalMessage["kind"])}
-              >
-                <SelectTrigger size="sm" className="w-28" aria-label={gt("Bus kind")}>
-                  <SelectValue>
-                    {(value: HqInternalMessage["kind"] | null) =>
-                      m(INTERNAL_KIND_LABELS[value ?? busKind])
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {(Object.keys(INTERNAL_KIND_LABELS) as HqInternalMessage["kind"][]).map(
-                    (kind) => (
-                      <SelectItem key={kind} value={kind}>
-                        {m(INTERNAL_KIND_LABELS[kind])}
-                      </SelectItem>
-                    ),
-                  )}
-                </SelectPopup>
-              </Select>
-              <Input
-                aria-label={gt("Bus body")}
-                className="w-44"
-                value={busBody}
-                placeholder={gt("What to pass along")}
-                onChange={(event) => setBusBody(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") sendInternal();
-                }}
-              />
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                disabled={!busFrom || busBody.trim().length === 0}
-                onClick={sendInternal}
-              >
-                {gt("Send")}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost-destructive"
-                disabled={!busFrom}
-                aria-label={gt("Clear internal")}
-                onClick={() => {
-                  if (busFrom) save(hqRegistryClearInternalMessages(registry, busFrom.agentKey));
-                }}
-              >
-                {gt("Clear")}
-              </Button>
-            </div>
-          }
-        />
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={busFromId}
+              onValueChange={(value) => {
+                setBusFromId(String(value));
+                setBusToId("");
+              }}
+            >
+              <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus sender")}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_NO_FROM)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {registry.contexts.map((context) => (
+                  <SelectItem key={context.id} value={context.id}>
+                    {context.id}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select value={busToId} onValueChange={(value) => setBusToId(String(value))}>
+              <SelectTrigger size="sm" className="w-36" aria-label={gt("Bus recipient")}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    value === null || value.length === 0
+                      ? m(BUS_BROADCAST)
+                      : (registry.contexts.find((c) => c.id === value)?.id ?? m(BUS_BROADCAST))
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="">{m(BUS_BROADCAST)}</SelectItem>
+                {busTargets.map((context) => (
+                  <SelectItem key={context.id} value={context.id}>
+                    {context.id}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select
+              value={busKind}
+              onValueChange={(value) => setBusKind(value as HqInternalMessage["kind"])}
+            >
+              <SelectTrigger size="sm" className="w-28" aria-label={gt("Bus kind")}>
+                <SelectValue>
+                  {(value: HqInternalMessage["kind"] | null) =>
+                    m(INTERNAL_KIND_LABELS[value ?? busKind])
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {(Object.keys(INTERNAL_KIND_LABELS) as HqInternalMessage["kind"][]).map((kind) => (
+                  <SelectItem key={kind} value={kind}>
+                    {m(INTERNAL_KIND_LABELS[kind])}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Input
+              aria-label={gt("Bus body")}
+              className="w-44"
+              value={busBody}
+              placeholder={gt("What to pass along")}
+              onChange={(event) => setBusBody(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") sendInternal();
+              }}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={!busFrom || busBody.trim().length === 0}
+              onClick={sendInternal}
+            >
+              {gt("Send")}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-destructive"
+              disabled={!busFrom}
+              aria-label={gt("Clear internal")}
+              onClick={() => {
+                if (busFrom) save(hqRegistryClearInternalMessages(registry, busFrom.agentKey));
+              }}
+            >
+              {gt("Clear")}
+            </Button>
+          </div>
+        </SettingsRow>
       </SettingsSection>
       <SettingsSection id="hq-reset" title={gt("Reset")}>
         <SettingsRow
