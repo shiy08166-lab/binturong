@@ -1664,7 +1664,10 @@ it.effect("hides tools for links and refuses another environment while the beta 
           failureMode: "return",
         }),
       );
-      const settingsContext = yield* Layer.build(ServerSettings.layerTest());
+      // Linked environments is on by default; the off path needs the explicit opt-out.
+      const settingsContext = yield* Layer.build(
+        ServerSettings.layerTest({ linkedEnvironmentsEnabled: false }),
+      );
       const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
