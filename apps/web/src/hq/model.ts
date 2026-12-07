@@ -100,7 +100,8 @@ export function friendlyHqFailure(failure: HqFailure): string {
   return text === prefix ? prefix : `${prefix}\n${text}`;
 }
 
-export function hqRoomHealth(
+/** Health of one seat thread: a contact's seat, or the host seat a room runs in. */
+export function hqSeatHealth(
   connection: { readonly status: EnvironmentThreadState["status"]; readonly error?: string | null },
   projection:
     | {
@@ -139,4 +140,18 @@ export function hqRoomHealth(
     label: connection.status === "deleted" ? m(HQ_UNAVAILABLE_LABEL) : m(HQ_CONNECTING_LABEL),
     ...(connection.error ? { detail: connection.error } : {}),
   };
+}
+
+/** A room runs in its host seat thread, so the room is as healthy as that seat. */
+export function hqRoomHealth(
+  connection: { readonly status: EnvironmentThreadState["status"]; readonly error?: string | null },
+  projection:
+    | {
+        readonly messages: readonly HqMessage[];
+        readonly failures: readonly HqFailureItem[];
+      }
+    | undefined,
+  now = Date.now(),
+): HqHealth {
+  return hqSeatHealth(connection, projection, now);
 }

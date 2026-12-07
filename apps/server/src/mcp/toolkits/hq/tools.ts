@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ServerConfig from "../../../config.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -22,6 +23,8 @@ const shared = {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     Settings.ServerSettingsService,
+    // The server state directory, where rows trimmed from a room log are archived.
+    ServerConfig.ServerConfig,
     ThreadCommandExecutor.ThreadCommandExecutor,
     SecureRandom.SecureRandom,
   ],
@@ -61,11 +64,70 @@ const HqObservationSummary = Schema.Struct({
   ts: Schema.Number,
 });
 
+const HqMessageView = Schema.Struct({
+  id: Schema.String,
+  roomId: Schema.String,
+  // "user", a contact key, "host" or "system".
+  authorKey: Schema.String,
+  // Display name: the contact's name from HQ, or "User" / "Host" / "System".
+  authorName: Schema.String,
+  authorThreadId: Schema.optionalKey(Schema.String),
+  kind: Schema.Literals(["text", "system", "task", "mention"]),
+  body: Schema.String,
+  replyToId: Schema.optionalKey(Schema.String),
+  mentions: Schema.Array(Schema.String),
+  createdAt: Schema.Number,
+  delivery: Schema.Literals(["pending", "sent", "failed"]),
+  attention: Schema.Boolean,
+  action: Schema.optionalKey(
+    Schema.Literals(["mute", "auto-approve", "assign", "retry", "escalate", "fallback"]),
+  ),
+  targetKey: Schema.optionalKey(Schema.String),
+  retractsId: Schema.optionalKey(Schema.String),
+});
+
+const HqRoomLogState = Schema.Struct({
+  roomId: Schema.String,
+  moderatorKey: Schema.String,
+  // Contacts the moderator muted in this room; their posts are refused until the mute lapses.
+  mutedKeys: Schema.Array(Schema.String),
+  // Members not online right now. The server has no presence signal yet, so this lists every member.
+  offlineMembers: Schema.Array(Schema.String),
+  lastReadId: Schema.optionalKey(Schema.String),
+  unreadCount: Schema.Number,
+});
+
+// Rows of a room's resident thread, projected from the thread store when a room has no log rows yet.
+const HqProjectedMessage = Schema.Struct({
+  id: Schema.String,
+  role: Schema.String,
+  text: Schema.String,
+  createdAt: Schema.Number,
+});
+
 const HqReadTool = Tool.make("t3_hq_read", {
   ...shared,
+  dependencies: [...shared.dependencies, SqlClient.SqlClient],
   description:
-    "Read the HQ contact layer of this server: the four persistent agent identities, the rooms they are members of, and the membership requests waiting for the user. Call this before requesting to join a room.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+    "Read the HQ contact layer of this server: the four persistent agent identities, the rooms they are members of, the membership requests waiting for the user, and the room message log. Pass roomId to read one room's log (rows ascending); since takes a message id (rows after it) or an epoch-ms timestamp (rows at or after it); limit keeps the newest rows (default 100, cap 500). Each room reports its moderator, muted contacts, offline members and the caller's last-read position; offlineMembers lists every member because the server has no presence signal yet. Only when a room has no log rows at all does the read fall back to projecting the room's resident thread (source \"projection\"). Call this before requesting to join a room.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    roomId: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "One HQ room to read the log of; omitted reads every room.",
+      }),
+    ),
+    since: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Message id to read after, or an epoch-ms timestamp to read from.",
+      }),
+    ),
+    limit: Schema.optionalKey(
+      Schema.Number.annotate({
+        description: "Newest rows to return per read (default 100, cap 500).",
+      }),
+    ),
+  }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     callerSeat: Schema.optionalKey(HqSeatSummary),
@@ -73,10 +135,50 @@ const HqReadTool = Tool.make("t3_hq_read", {
     rooms: Schema.Array(HqRoomSummary),
     membershipRequests: Schema.Array(HqRequestSummary),
     observations: Schema.Array(HqObservationSummary),
+    // "log": rows came from the room log. "projection": the room had no log rows and its resident thread was read instead.
+    source: Schema.Literals(["log", "projection"]),
+    messages: Schema.Array(HqMessageView),
+    roomState: Schema.Array(HqRoomLogState),
+    projection: Schema.optionalKey(Schema.Array(HqProjectedMessage)),
   }),
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+
+const HqPostTool = Tool.make("t3_hq_post", {
+  ...shared,
+  description:
+    "As an HQ seat, post one message to an HQ room's durable log: the room's source of truth for what was said. Mention contacts by key to put them first in the dispatch order. Posts are refused while the seat is muted or not a member; more than 6 posts in 60 seconds mutes the seat for 10 minutes. Pass the same clientRef to retry a post safely: the second call returns the first row instead of writing another. Only works from a live seat thread whose seat thread id is registered in HQ. Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    roomId: Schema.String.annotate({ description: "The HQ room to post in." }),
+    body: Schema.String.annotate({ description: "The message body." }),
+    replyToId: Schema.optionalKey(
+      Schema.String.annotate({ description: "Id of the log row this replies to." }),
+    ),
+    mentions: Schema.optionalKey(
+      Schema.Array(Schema.String).annotate({
+        description:
+          'Contact keys and "user" named in the body; a post with mentions is kind "mention".',
+      }),
+    ),
+    clientRef: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Idempotency key: re-posting with the same ref returns the first row.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    roomId: Schema.optionalKey(Schema.String),
+    messageId: Schema.optionalKey(Schema.String),
+    kind: Schema.optionalKey(Schema.Literals(["text", "mention"])),
+    createdAt: Schema.optionalKey(Schema.Number),
+    duplicate: Schema.optionalKey(Schema.Boolean),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+}).annotate(Tool.Destructive, true);
 
 const HqMembershipRequestTool = Tool.make("t3_hq_membership_request", {
   ...shared,
@@ -97,6 +199,8 @@ const HqMembershipRequestTool = Tool.make("t3_hq_membership_request", {
     roomId: Schema.optionalKey(Schema.String),
     reason: Schema.optionalKey(Schema.String),
     pendingCount: Schema.optionalKey(Schema.Number),
+    // Set when the join policy admitted the seat without the user (open and whitelist rooms).
+    autoApproved: Schema.optionalKey(Schema.Boolean),
   }),
 }).annotate(Tool.Destructive, true);
 
@@ -253,6 +357,7 @@ const HqObserveWriteTool = Tool.make("t3_hq_observe_write", {
 
 export const HqToolkit = Toolkit.make(
   HqReadTool,
+  HqPostTool,
   HqMembershipRequestTool,
   HqTaskUpdateTool,
   HqThreadsTool,

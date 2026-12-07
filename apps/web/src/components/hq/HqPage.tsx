@@ -1,288 +1,213 @@
 import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import * as DateTime from "effect/DateTime";
-import { msg, T } from "gt-react";
-import { MessagesSquare, Send, UsersRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-
-import type { HqTimelineEntry } from "../../hq/model";
 import {
-  hqTasksForRoom,
+  hqAgentEnvironmentId,
+  hqMessagesForRoom,
+  hqRegistryAppendMessage,
+  hqRegistryMarkRead,
+  hqRegistryRetractAction,
+  hqRegistrySetMessageDelivery,
+  hqRoomModeratorKey,
+  type HqJoinPolicy,
+  type HqMessageSetting,
+  type HqRegistry,
+} from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { msg } from "gt-react";
+import { ArrowLeft, Info, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import {
+  buildUserMessage,
+  groupRoomMembers,
+  mergeRoomStream,
+  nextReadMark,
+  offlineDeliveryHint,
+  onlineAgentKeys,
+  retractableRecords,
+  typingAgentKeys,
+  unreadAttention,
+} from "../../hq/chat";
+import { isElectron } from "../../env";
+import {
   hqDirectAgent,
-  hqDirectRoom,
-  hqRoomTree,
+  hqRegistryCreateGroup,
+  hqRegistryOpenDirectRoom,
+  hqRegistryRemoveRoom,
+  hqRegistryRestartRoomSession,
+  hqRegistryToEditable,
+  hqRegistryUpsertRoom,
+  hqTasksForRoom,
   resolveHqRegistry,
   type HqAgent,
   type HqRegistryView,
   type HqRoom,
   type HqTask,
 } from "../../hq/registry";
+import { useUpdatePrimarySettings, usePrimarySettings } from "../../hooks/useSettings";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { useEnvironments } from "../../state/environments";
+import { useSeatThreadStates } from "../../state/threads";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { HqDetailsPane, type HqDetailsTab } from "./HqDetailsPane";
+import { HqManageSection } from "./HqManageSection";
+import { HqRoomListPane } from "./HqRoomListPane";
 import { useHqRoomSession } from "./HqRoomSession";
-const MESSAGE_LABEL = msg("Write a message");
+import { HqStreamPane } from "./HqStreamPane";
+
 const OFFLINE_COMPOSER_PLACEHOLDER = msg(
   "Connection interrupted. Sending is paused until the room is live again.",
 );
-const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const PINNED_ROOMS_STORAGE_KEY = "binturong.hq.pinnedRooms";
 
-function ContactAvatar({ agent, group = false }: { agent?: HqAgent | undefined; group?: boolean }) {
-  if (group) {
-    return (
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/12 text-primary">
-        <UsersRound className="size-4" />
-      </span>
+function readPinnedRooms(): ReadonlySet<string> {
+  if (typeof localStorage === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(PINNED_ROOMS_STORAGE_KEY);
+    const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === "string")
+        : [],
     );
+  } catch {
+    return new Set();
   }
-  return (
-    <span
-      className="flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-      style={{ backgroundColor: agent?.color ?? "#78828c" }}
-      aria-hidden="true"
-    >
-      {agent?.shortName ?? "?"}
-    </span>
-  );
 }
 
-function HqRoomListItem({
+function writePinnedRooms(pinned: ReadonlySet<string>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(PINNED_ROOMS_STORAGE_KEY, JSON.stringify([...pinned]));
+  } catch {
+    // Storage can be unavailable (private mode, quota); pinning then lasts for the session only.
+  }
+}
+
+function usePinnedRooms(): [ReadonlySet<string>, (roomId: string) => void] {
+  const [pinned, setPinned] = useState<ReadonlySet<string>>(readPinnedRooms);
+  const toggle = (roomId: string) =>
+    setPinned((current) => {
+      const next = new Set(current);
+      if (next.has(roomId)) next.delete(roomId);
+      else next.add(roomId);
+      writePinnedRooms(next);
+      return next;
+    });
+  return [pinned, toggle];
+}
+
+function authorShortName(row: HqMessageSetting, agents: readonly HqAgent[]): string {
+  if (row.authorKey === "user") return m(msg("You"));
+  if (row.authorKey === "host" || row.authorKey === "system") return m(msg("Binturong"));
+  return agents.find((agent) => agent.key === row.authorKey)?.shortName ?? row.authorKey;
+}
+
+/**
+ * One room's live session: the seat thread, the merged stream and the composer. It is
+ * keyed by room + resync epoch so a resync remounts it and takes a fresh snapshot.
+ */
+function HqRoomSessionPane({
   room,
-  depth,
-  active,
-  onSelect,
-  registry,
-}: {
-  room: HqRoom;
-  depth: number;
-  active: boolean;
-  onSelect: (room: HqRoom) => void;
-  registry: HqRegistryView;
-}) {
-  const environmentId = usePrimaryEnvironmentId();
-  const { timeline, health } = useHqRoomSession(environmentId, room, registry.agents);
-  const agent = hqDirectAgent(registry.agents, room);
-  const preview = timeline.at(-1)?.text.replace(/\s+/g, " ").slice(0, 48);
-  return (
-    <button
-      type="button"
-      className={cn(
-        "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
-        active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-      )}
-      onClick={() => onSelect(room)}
-      aria-current={active ? "page" : undefined}
-      data-hq-room={room.id}
-      data-hq-depth={depth}
-      style={depth > 0 ? { paddingLeft: `${12 + depth * 16}px` } : undefined}
-    >
-      <ContactAvatar agent={agent} group={room.kind === "group"} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{room.name}</span>
-        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-          {preview || m(msg("No messages yet"))}
-        </span>
-      </span>
-      <span
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          health.kind === "online"
-            ? "bg-success"
-            : health.kind === "offline"
-              ? "bg-destructive"
-              : "bg-muted-foreground/40",
-        )}
-
-        aria-label={health.label}
-      />
-    </button>
-  );
-}
-
-function HqMessageRow({ entry }: { entry: HqTimelineEntry }) {
-  return (
-    <div
-      className={cn("flex gap-2.5", entry.own && "flex-row-reverse")}
-      data-hq-author={entry.authorKey}
-    >
-      <span
-        className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-semibold text-muted-foreground"
-        aria-hidden="true"
-      >
-        {entry.own ? m(msg("You")).slice(0, 1) : entry.authorLabel.slice(0, 1)}
-      </span>
-      <div className={cn("flex min-w-0 max-w-[min(46rem,84%)] flex-col", entry.own && "items-end")}>
-        <div className="mb-1 flex items-center gap-2 px-1 text-2xs text-muted-foreground">
-          <span>{entry.authorLabel}</span>
-          <time dateTime={new Date(DateTime.toEpochMillis(entry.createdAt)).toISOString()}>
-            {TIME_FORMAT.format(new Date(DateTime.toEpochMillis(entry.createdAt)))}
-          </time>
-        </div>
-        <div
-          className={cn(
-            "rounded-2xl px-3.5 py-2.5 text-sm leading-6 break-words whitespace-pre-wrap [overflow-wrap:anywhere]",
-            entry.own ? "rounded-tr-md bg-primary/12" : "rounded-tl-md bg-muted",
-          )}
-        >
-          {entry.text}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function HqMembers({
-  onSelect,
-  registry,
-}: {
-  onSelect: (room: HqRoom) => void;
-  registry: HqRegistryView;
-}) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {registry.agents.map((agent) => {
-        const room = hqDirectRoom(registry.rooms, agent);
-        if (!room) return null;
-        return (
-          <HqMemberChip
-            key={agent.key}
-            agent={agent}
-            room={room}
-            onSelect={onSelect}
-            registry={registry}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function HqMemberChip({
   agent,
-  room,
-  onSelect,
-  registry,
-}: {
-  agent: HqAgent;
-  room: HqRoom;
-  onSelect: (room: HqRoom) => void;
-  registry: HqRegistryView;
-}) {
-  const environmentId = usePrimaryEnvironmentId();
-  const { health } = useHqRoomSession(environmentId, room, registry.agents);
-  return (
-    <button
-      type="button"
-      className="flex items-center gap-1.5 rounded-full border border-border/60 bg-background/60 px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
-      onClick={() => onSelect(room)}
-    >
-      <span
-        className={cn(
-          "size-1.5 rounded-full",
-          health.kind === "online"
-            ? "bg-success"
-            : health.kind === "offline"
-              ? "bg-destructive"
-              : "bg-muted-foreground/40",
-        )}
-      />
-      {agent.name}
-    </button>
-  );
-}
-
-function HqTasks({ tasks, onPick }: { tasks: readonly HqTask[]; onPick: (task: HqTask) => void }) {
-  if (tasks.length === 0) return null;
-  return (
-    <div className="mt-3 flex flex-wrap gap-1.5" data-hq-tasks>
-      {tasks.map((task) => (
-        <button
-          key={task.id}
-          type="button"
-          data-hq-task={task.id}
-          data-hq-task-status={task.status}
-          className="flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-1 text-2xs text-muted-foreground hover:bg-accent"
-          onClick={() => onPick(task)}
-        >
-          <span
-            className={cn(
-              "size-1.5 rounded-full",
-              task.status === "done"
-                ? "bg-success"
-                : task.status === "running"
-                  ? "bg-primary"
-                  : task.status === "failed"
-                    ? "bg-destructive"
-                    : task.status === "cancelled"
-                      ? "bg-muted-foreground/20"
-                      : "bg-muted-foreground/40",
-            )}
-          />
-          {task.title}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function HqConversation({
-  room,
   environmentId,
-  agents,
+  registry,
+  editable,
+  onlineKeys,
+  seatStates,
   draft,
   onDraftChange,
   onResync,
+  onCommit,
+  onOpenTask,
+  detailsToggle,
+  backToggle,
+  streamVisible,
+  now,
+  onOpenPanorama,
 }: {
   room: HqRoom;
+  agent: HqAgent | undefined;
   environmentId: EnvironmentId | null;
-  agents: readonly HqAgent[];
+  registry: HqRegistryView;
+  editable: HqRegistry;
+  onlineKeys: ReadonlySet<string>;
+  seatStates: Parameters<typeof typingAgentKeys>[1];
   draft: string;
   onDraftChange: (next: string) => void;
   onResync: () => void;
+  onCommit: (next: HqRegistry) => void;
+  onOpenTask: (task: HqTask | undefined) => void;
+  detailsToggle: ReactNode;
+  backToggle: ReactNode;
+  streamVisible: boolean;
+  now: number;
+  onOpenPanorama: () => void;
 }) {
-  const { timeline, projection, health, recovery, recoverySnapshot } = useHqRoomSession(
+  const { timeline, health, recoverySnapshot } = useHqRoomSession(
     environmentId,
     room,
-    agents,
+    registry.agents,
   );
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-  const lastMessage = timeline.at(-1);
-  // C4: an offline or unavailable room must not pretend to accept messages. Cached snapshots keep
-  // sending enabled because dispatch targets the live thread, not the stale copy on screen.
+  const editableRef = useRef(editable);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the latest editable registry in step for the send and mark-read callbacks, which may fire again before the settings snapshot has propagated
+  useEffect(() => {
+    editableRef.current = editable;
+  }, [editable]);
+
+  const rows = hqMessagesForRoom(registry.messages, room.id);
+  const stream = mergeRoomStream(rows, timeline);
+  const retractableIds = new Set(retractableRecords(rows, rows).map((row) => row.id));
+  const typingInRoom = new Set(
+    [...typingAgentKeys(registry.agents, seatStates)].filter(
+      (key) => key === agent?.key || (room.kind === "group" && room.memberKeys.includes(key)),
+    ),
+  );
+  const members = groupRoomMembers(room, registry.agents);
+  const moderatorKey = hqRoomModeratorKey(registry, room);
+  const moderatorName =
+    moderatorKey === "host"
+      ? m(msg("Binturong"))
+      : (registry.agents.find((a) => a.key === moderatorKey)?.name ?? moderatorKey);
+  // The newest unread moderator escalation stays pinned above the stream until it is read.
+  const attentionBanner = unreadAttention(rows, registry.readMarks, room.id).at(-1);
+  const lastItem = stream.at(-1);
   const sendBlocked =
     health.kind === "offline" ||
     recoverySnapshot.phase === "offline" ||
     recoverySnapshot.phase === "unavailable";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the DOM viewport with the newest native message.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the DOM viewport with the newest message.
   useEffect(() => {
-    if (!followLatest || !lastMessage) return;
+    if (!followLatest || !lastItem) return;
     const element = scrollRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [lastMessage, followLatest]);
+  }, [lastItem, followLatest]);
 
-  function sendMessage() {
-    const text = draft.trim();
-    if (!text || !environmentId || sending || sendBlocked) return;
-    setSending(true);
-    setSendError(null);
-    // React Compiler skips a component that uses try/finally, so the outcome is settled on the
-    // promise chain. Promise.resolve() turns a synchronous throw into a rejection like try did.
+  // Mark the room read once the new rows have been rendered (never for a hidden stream).
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The read mark trails the rendered rows by design.
+  useEffect(() => {
+    if (!streamVisible) return;
+    const mark = nextReadMark(rows, registry.readMarks, room.id);
+    if (mark === null) return;
+    onCommit(hqRegistryMarkRead(editableRef.current, room.id, mark));
+  }, [streamVisible, rows, registry.readMarks, room.id, onCommit]);
+
+  const dispatchText = (text: string, rowId: string | undefined) => {
+    if (!environmentId) return Promise.resolve();
     return Promise.resolve()
       .then(() =>
         dispatch({
@@ -302,219 +227,343 @@ function HqConversation({
       )
       .then((result) => {
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-        onDraftChange("");
-        setFollowLatest(true);
-        inputRef.current?.focus();
+        if (rowId !== undefined)
+          onCommit(hqRegistrySetMessageDelivery(editableRef.current, rowId, "sent"));
       })
       .catch((error: unknown) => {
+        if (rowId !== undefined)
+          onCommit(hqRegistrySetMessageDelivery(editableRef.current, rowId, "failed"));
         setSendError(error instanceof Error ? error.message : String(error));
       })
       .finally(() => setSending(false));
-  }
+  };
+
+  // React Compiler skips a component that uses try/finally, so the outcome is settled on the
+  // promise chain. Promise.resolve() turns a synchronous throw into a rejection like try did.
+  const sendMessage = (text: string, mentions: readonly string[]) => {
+    if (!environmentId || sending || sendBlocked) return;
+    setSending(true);
+    setSendError(null);
+    const row = buildUserMessage({
+      roomId: room.id,
+      body: text,
+      mentions,
+      now: Date.now(),
+      id: randomUUID(),
+    });
+    onCommit(hqRegistryAppendMessage(editableRef.current, row));
+    onDraftChange("");
+    setFollowLatest(true);
+    return dispatchText(text, row.id);
+  };
+
+  const resend = (row: HqMessageSetting) => {
+    if (!environmentId || sending) return;
+    setSending(true);
+    setSendError(null);
+    onCommit(hqRegistrySetMessageDelivery(editableRef.current, row.id, "pending"));
+    return dispatchText(row.body, row.id);
+  };
+
+  const tasks = hqTasksForRoom(registry.tasks, room.id);
+  const offlineHint = offlineDeliveryHint(room, onlineKeys);
+
+  const replyPreviewFor = (row: HqMessageSetting): string | undefined => {
+    if (row.replyToId === undefined) return undefined;
+    const parent = rows.find((candidate) => candidate.id === row.replyToId);
+    return parent === undefined
+      ? undefined
+      : `${authorShortName(parent, registry.agents)}: ${parent.body.slice(0, 80)}`;
+  };
 
   return (
-    <>
-      {health.kind === "offline" ? (
-        <div
-          className="mx-3 mt-3 rounded-lg border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs whitespace-pre-wrap text-destructive sm:mx-5"
-          role="alert"
-          data-hq-offline
-        >
-          {health.detail}
-        </div>
-      ) : null}
-      {recovery.label ? (
-        <div
-          className="mx-3 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:mx-5"
-          role="status"
-          data-hq-recovery
-        >
-          <span className="font-medium text-foreground">{recovery.label}</span>
-          {recovery.detail ? <span className="min-w-0 flex-1">{recovery.detail}</span> : null}
-          {recovery.actionLabel ? (
-            <Button type="button" size="xs" variant="secondary" onClick={onResync}>
-              {recovery.actionLabel}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-      <div
-        ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-5 scrollbar-gutter-both sm:px-6"
-        role="log"
-        aria-label={m(msg("HQ conversation"))}
-        data-hq-timeline
-        onScroll={(event) => {
-          const element = event.currentTarget;
+    <HqStreamPane
+      room={room}
+      agent={agent}
+      memberCount={members.contacts.length}
+      moderatorName={moderatorName}
+      health={health}
+      recovery={recoverySnapshot}
+      onResync={onResync}
+      onRestartSession={() => onCommit(hqRegistryRestartRoomSession(editableRef.current, room.id))}
+      offlineHint={offlineHint}
+      typingKeys={typingInRoom}
+      items={stream}
+      agents={registry.agents}
+      attentionBanner={attentionBanner}
+      retractableIds={retractableIds}
+      tasks={tasks}
+      replyPreviewFor={replyPreviewFor}
+      onMarkAttentionRead={(row) =>
+        onCommit(hqRegistryMarkRead(editableRef.current, room.id, row.id))
+      }
+      onRetract={(row) =>
+        onCommit(hqRegistryRetractAction(editableRef.current, row.id, Date.now()))
+      }
+      onResend={resend}
+      onOpenTask={onOpenTask}
+      draft={draft}
+      onDraftChange={onDraftChange}
+      onSend={sendMessage}
+      sending={sending}
+      sendError={sendError ?? undefined}
+      sendBlocked={sendBlocked}
+      blockedPlaceholder={m(OFFLINE_COMPOSER_PLACEHOLDER)}
+      detailsToggle={detailsToggle}
+      backToggle={backToggle}
+      streamRef={scrollRef}
+      onStreamScroll={() => {
+        const element = scrollRef.current;
+        if (element)
           setFollowLatest(element.scrollHeight - element.scrollTop - element.clientHeight < 90);
-        }}
-      >
-        {!projection ? (
-          <p className="py-12 text-center text-sm text-muted-foreground">
-            <T>Loading conversation…</T>
-          </p>
-        ) : timeline.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted-foreground">
-            <MessagesSquare className="size-7" />
-            <p className="text-sm">
-              <T>No messages yet. Say hello when you are ready.</T>
-            </p>
-          </div>
-        ) : (
-          <div className="mx-auto flex max-w-4xl flex-col gap-4">
-            {timeline.map((entry) => (
-              <HqMessageRow key={entry.id} entry={entry} />
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="shrink-0 border-t border-border/60 bg-background/70 px-3 py-3 sm:px-5">
-        {sendError ? (
-          <p className="mb-2 text-xs whitespace-pre-wrap text-destructive" role="alert">
-            {sendError}
-          </p>
-        ) : null}
-        <form
-          className="mx-auto flex max-w-4xl items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void sendMessage();
-          }}
-        >
-          <Textarea
-            ref={inputRef}
-            aria-label={m(MESSAGE_LABEL)}
-            placeholder={m(sendBlocked ? OFFLINE_COMPOSER_PLACEHOLDER : MESSAGE_LABEL)}
-            value={draft}
-            rows={1}
-            className="max-h-36 min-h-10 flex-1 resize-none"
-            disabled={!environmentId || sending || sendBlocked}
-            onChange={(event) => onDraftChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          <Button
-            type="submit"
-            disabled={!draft.trim() || !environmentId || sending || sendBlocked}
-          >
-            <Send />
-            <T>Send</T>
-          </Button>
-        </form>
-      </div>
-    </>
+      }}
+      onOpenPanorama={onOpenPanorama}
+      locale={typeof navigator === "undefined" ? "en-US" : navigator.language}
+      now={now}
+    />
   );
 }
 
 export function HqPage({ roomId }: { roomId: string }) {
   const environmentId = usePrimaryEnvironmentId();
   const navigate = useNavigate();
+  const now = useNowSecond();
+  const isDesktop = useMediaQuery("xl");
+  const isTablet = useMediaQuery("md");
   const savedRegistry = usePrimarySettings((settings) => settings.hqRegistry);
+  const updateSettings = useUpdatePrimarySettings();
   const registry = resolveHqRegistry(savedRegistry);
+  const editable = hqRegistryToEditable(savedRegistry);
   const room = registry.rooms.find((item) => item.id === roomId) ?? registry.rooms[0]!;
   const agent = hqDirectAgent(registry.agents, room);
+  // A direct room's seat thread lives on the agent's bound machine; a group room's session is
+  // hosted on the primary environment. Resolve the session/dispatch environment per room so a
+  // linked-machine contact is reachable, not silently addressed on the primary host.
+  const sessionEnvironmentId =
+    environmentId === null
+      ? null
+      : room.kind === "direct" && agent !== undefined
+        ? EnvironmentId.make(hqAgentEnvironmentId(agent, environmentId))
+        : environmentId;
   const [draft, setDraft] = useState("");
-  // Bumping the epoch remounts the room session, which unsubscribes and takes a fresh snapshot:
-  // that is the native refetch behind "resync", and it leaves the typed draft in place.
   const [resyncEpoch, setResyncEpoch] = useState(0);
+  const [detailsTab, setDetailsTab] = useState<HqDetailsTab>("members");
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [mobileStream, setMobileStream] = useState(false);
+  const [pinnedRoomIds, togglePin] = usePinnedRooms();
+
+  const commit = (next: HqRegistry) => void updateSettings({ hqRegistry: next });
   const resync = () => setResyncEpoch((current) => current + 1);
-  const roomTasks = hqTasksForRoom(registry.tasks, room.id);
-  const pickTask = (task: HqTask) => setDraft("【任务】" + task.title + "\n");
+  const seatStates = useSeatThreadStates(
+    registry.agents.map((item) => ({
+      environmentId:
+        environmentId === null
+          ? null
+          : EnvironmentId.make(hqAgentEnvironmentId(item, environmentId)),
+      threadId: item.seatThreadId,
+    })),
+  );
+  const onlineKeys = onlineAgentKeys(registry.agents, seatStates, now);
+  const { environments } = useEnvironments();
+  const machineLabels = new Map(environments.map((item) => [item.environmentId, item.label]));
+
   const selectRoom = (next: HqRoom) => {
+    setMobileStream(true);
     void navigate({ to: "/hq/$roomId", params: { roomId: next.id } });
   };
+  const openDirectRoom = (agentKey: string) => {
+    const contact = registry.agents.find((item) => item.key === agentKey);
+    if (contact === undefined) return;
+    commit(hqRegistryOpenDirectRoom(editable, contact));
+    setMobileStream(true);
+    void navigate({ to: "/hq/$roomId", params: { roomId: contact.key } });
+  };
+  const createGroup = (memberKeys: readonly string[]) => {
+    const next = hqRegistryCreateGroup(editable, memberKeys, "");
+    const created = next.rooms.at(-1)!;
+    commit(next);
+    setMobileStream(true);
+    void navigate({ to: "/hq/$roomId", params: { roomId: created.id } });
+  };
+  const openTask = (task: HqTask | undefined) => {
+    if (task === undefined) return;
+    if (environmentId && task.providerRef) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: ThreadId.make(task.providerRef) },
+      });
+      return;
+    }
+    setDraft(`${m(msg("[Task] {title}"), { title: task.title })}\n#${task.id}\n`);
+    setMobileStream(true);
+  };
+  const leaveRoom = () => {
+    const next = hqRegistryRemoveRoom(editable, room.id);
+    commit(next);
+    const fallback = next.rooms[0];
+    if (fallback) void navigate({ to: "/hq/$roomId", params: { roomId: fallback.id } });
+  };
+  const setModerator = (agentKey: string | undefined) => {
+    const { moderator: _previous, ...rest } = editable;
+    commit(agentKey === undefined ? rest : { ...rest, moderator: { agentKey } });
+  };
+
+  const detailsToggle = (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      className={cn("size-7", isDesktop && "hidden")}
+      aria-label={m(msg("Room details"))}
+      aria-pressed={detailsOpen}
+      onClick={() => setDetailsOpen((current) => !current)}
+      data-hq-details-toggle
+    >
+      <Info className="size-4" />
+    </Button>
+  );
+  const backToggle = (
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      className={cn("size-7", isTablet && "hidden")}
+      aria-label={m(msg("Back to rooms"))}
+      onClick={() => setMobileStream(false)}
+      data-hq-back
+    >
+      <ArrowLeft className="size-4" />
+    </Button>
+  );
+
+  const detailsPane = (
+    <HqDetailsPane
+      key={room.id}
+      registry={registry}
+      room={room}
+      onlineKeys={onlineKeys}
+      tab={detailsTab}
+      onTabChange={setDetailsTab}
+      onPickTask={(task) => {
+        setDraft(`${m(msg("[Task] {title}"), { title: task.title })}\n#${task.id}\n`);
+        setMobileStream(true);
+      }}
+      onOpenBranch={openTask}
+      onRetract={(record) => commit(hqRegistryRetractAction(editable, record.id, Date.now()))}
+      onRenameRoom={(name) => commit(hqRegistryUpsertRoom(editable, { ...room, name }))}
+      onSetRoomOwner={(agentKey) => {
+        if (room.kind !== "group") return;
+        const { ownerKey: _owner, ...rest } = room;
+        commit(
+          hqRegistryUpsertRoom(
+            editable,
+            agentKey === undefined ? rest : { ...rest, ownerKey: agentKey },
+          ),
+        );
+      }}
+      onSetJoinPolicy={(policy: HqJoinPolicy) => commit({ ...editable, joinPolicy: policy })}
+      onLeaveRoom={leaveRoom}
+    />
+  );
 
   return (
-    <div className="flex h-full min-h-0 w-full bg-background" data-hq-page>
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-border/60 bg-muted/25 md:flex">
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border/60 px-4">
-          <MessagesSquare className="size-4 text-primary" />
-          <h1 className="text-sm font-semibold">HQ</h1>
-          <span className="ml-auto text-2xs text-muted-foreground">
-            <T>Contacts</T>
-          </span>
-        </div>
-        <nav
-          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2"
-          aria-label={m(msg("HQ contacts"))}
+    <div className="flex h-full min-h-0 w-full flex-col bg-background" data-hq-page>
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <div className="flex min-h-0 flex-1">
+        <aside
+          className={cn(
+            "w-72 shrink-0 flex-col border-r border-border/60 bg-muted/25",
+            mobileStream ? "hidden" : "flex",
+            "md:flex",
+          )}
+          data-hq-list
         >
-          {hqRoomTree(registry.rooms).map(({ room: item, depth }) => (
-            <HqRoomListItem
-              key={item.id}
-              room={item}
-              depth={depth}
-              active={item.id === room.id}
-              onSelect={selectRoom}
-              registry={registry}
-            />
-          ))}
-        </nav>
-        <p className="border-t border-border/60 p-3 text-2xs leading-5 text-muted-foreground">
-          <T>Native seat threads. Your messages and approvals stay in Binturong.</T>
-        </p>
-        <div className="border-t border-border/60 p-2">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            className="w-full justify-start"
-            onClick={() => void navigate({ to: "/hq/panorama" })}
-            data-hq-panorama-entry
+          <HqRoomListPane
+            registry={registry}
+            onlineKeys={onlineKeys}
+            selectedRoomId={room.id}
+            pinnedRoomIds={pinnedRoomIds}
+            onTogglePin={togglePin}
+            onSelectRoom={(next) => selectRoom(registry.rooms.find((item) => item.id === next)!)}
+            onOpenDirectRoom={openDirectRoom}
+            onCreateGroup={createGroup}
+            machineLabels={machineLabels}
+            management={
+              <HqManageSection
+                registry={registry}
+                onSetModerator={setModerator}
+                onSetJoinPolicy={(policy) => commit({ ...editable, joinPolicy: policy })}
+                onSetWhitelist={(keys) => commit({ ...editable, whitelist: keys })}
+              />
+            }
+            now={now}
+          />
+        </aside>
+        <section
+          className={cn("min-w-0 flex-1 flex-col", mobileStream ? "flex" : "hidden", "md:flex")}
+          data-hq-session
+        >
+          <HqRoomSessionPane
+            key={`${room.id}:${resyncEpoch}`}
+            room={room}
+            agent={agent}
+            environmentId={sessionEnvironmentId}
+            registry={registry}
+            editable={editable}
+            onlineKeys={onlineKeys}
+            seatStates={seatStates}
+            draft={draft}
+            onDraftChange={setDraft}
+            onResync={resync}
+            onCommit={commit}
+            onOpenTask={openTask}
+            onOpenPanorama={() => void navigate({ to: "/hq/panorama" })}
+            detailsToggle={detailsToggle}
+            backToggle={backToggle}
+            streamVisible={isTablet || mobileStream}
+            now={now}
+          />
+        </section>
+        {isDesktop ? (
+          <aside
+            className="w-80 shrink-0 flex-col border-l border-border/60 bg-muted/25 xl:flex"
+            data-hq-details
           >
-            <MessagesSquare className="size-3.5" />
-            <T>Conversation panorama</T>
-          </Button>
-        </div>
-      </aside>
-      <section className="flex min-w-0 flex-1 flex-col">
-        <header className="shrink-0 border-b border-border/60 px-3 py-3 sm:px-5">
-          <div className="flex items-center gap-3">
-            <ContactAvatar agent={agent} group={room.kind === "group"} />
-            <div className="min-w-0 flex-1">
-              <h2 className="truncate text-sm font-semibold">{room.name}</h2>
-              <p className="mt-0.5 truncate text-2xs text-muted-foreground">
-                {agent?.model ?? m(msg("Concise coordination, only when needed"))}
-              </p>
+            {detailsPane}
+          </aside>
+        ) : detailsOpen ? (
+          <div className="fixed inset-0 z-40 flex justify-end" data-hq-details-drawer>
+            <button
+              type="button"
+              className="absolute inset-0 bg-black/30"
+              aria-label={m(msg("Close details"))}
+              onClick={() => setDetailsOpen(false)}
+              data-hq-details-backdrop
+            />
+            <div
+              className={cn(
+                "bg-background relative flex h-full w-80 max-w-[85vw] flex-col border-l shadow-xl",
+                "wco:mt-[var(--workspace-topbar-height)] wco:h-[calc(100%-var(--workspace-topbar-height))]",
+              )}
+            >
+              <div className="flex h-12 shrink-0 items-center justify-end border-b px-2">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="size-7"
+                  aria-label={m(msg("Close details"))}
+                  onClick={() => setDetailsOpen(false)}
+                  data-hq-details-close
+                >
+                  <X className="size-4" />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1">{detailsPane}</div>
             </div>
           </div>
-          <nav
-            className="mt-3 flex gap-1 overflow-x-auto md:hidden"
-            aria-label={m(msg("HQ contacts"))}
-          >
-            {registry.rooms.map((item) => (
-              <Button
-                key={item.id}
-                type="button"
-                size="xs"
-                variant={item.id === room.id ? "secondary" : "ghost"}
-                className="shrink-0"
-                onClick={() => selectRoom(item)}
-              >
-                {(room.parentRoomId ? m(msg("Nested")) + " " : "") + item.name}
-              </Button>
-            ))}
-          </nav>
-          {room.kind === "group" ? (
-            <div className="mt-3">
-              <HqMembers onSelect={selectRoom} registry={registry} />
-            </div>
-          ) : null}
-          <HqTasks tasks={roomTasks} onPick={pickTask} />
-        </header>
-        <HqConversation
-          key={`${room.id}:${resyncEpoch}`}
-          room={room}
-          environmentId={environmentId}
-          agents={registry.agents}
-          draft={draft}
-          onDraftChange={setDraft}
-          onResync={resync}
-        />
-      </section>
+        ) : null}
+      </div>
     </div>
   );
 }

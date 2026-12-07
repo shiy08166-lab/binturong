@@ -4,10 +4,13 @@ import {
   type HqAgentCapabilities,
   type HqAgentTransport,
   type HqContextStatus,
+  type HqJoinPolicy,
+  type HqMessageSetting,
   type HqRegistry,
   type HqRoomSetting,
   type HqTaskSetting,
 } from "@t3tools/contracts";
+import { randomUUID } from "../lib/utils";
 
 export interface HqAgent {
   readonly key: string;
@@ -19,6 +22,8 @@ export interface HqAgent {
   readonly transport?: HqAgentTransport;
   readonly capabilities?: HqAgentCapabilities;
   readonly admission?: HqAgentAdmission;
+  /** The machine this seat runs on when it is not the primary one. */
+  readonly environmentId?: string;
 }
 
 export type HqRoom = HqRoomSetting;
@@ -38,6 +43,15 @@ export interface HqRegistryView {
   readonly internalMessages: readonly HqInternalMessage[];
   readonly events: readonly HqEvent[];
   readonly observations: readonly HqObservation[];
+  /** Room message log (see HqMessageSetting); rows of deleted rooms are not part of the view. */
+  readonly messages: readonly HqMessageSetting[];
+  /** Last read message id per room. */
+  readonly readMarks: Readonly<Record<string, string>>;
+  /** Who moderates rooms without their own owner; undefined means the host seat. */
+  readonly moderator?: { readonly agentKey: string };
+  readonly joinPolicy: HqJoinPolicy;
+  /** Contacts a "whitelist" join policy admits without asking. */
+  readonly whitelist: readonly string[];
 }
 
 /**
@@ -107,7 +121,42 @@ const BUILT_IN: HqRegistryView = {
   internalMessages: [],
   events: [],
   observations: [],
+  messages: [],
+  readMarks: {},
+  joinPolicy: "invite",
+  whitelist: [],
 };
+
+/** The message-log part of the view: rows and read marks of rooms that still exist, a moderator that is still a contact, and the join policy with its whitelist. */
+export interface HqLedgerView {
+  readonly messages: readonly HqMessageSetting[];
+  readonly readMarks: Readonly<Record<string, string>>;
+  readonly moderator?: { readonly agentKey: string };
+  readonly joinPolicy: HqJoinPolicy;
+  readonly whitelist: readonly string[];
+}
+
+function hqLedgerView(
+  saved: HqRegistry | null | undefined,
+  roomIds: ReadonlySet<string>,
+  agentKeys: ReadonlySet<string>,
+): HqLedgerView {
+  const messages = (saved?.messages ?? []).filter((row) => roomIds.has(row.roomId));
+  const readMarks: Record<string, string> = {};
+  for (const [roomId, messageId] of Object.entries(saved?.readMarks ?? {})) {
+    if (roomIds.has(roomId)) readMarks[roomId] = messageId;
+  }
+  const moderatorKey = saved?.moderator?.agentKey;
+  return {
+    messages,
+    readMarks,
+    ...(moderatorKey !== undefined && agentKeys.has(moderatorKey)
+      ? { moderator: { agentKey: moderatorKey } }
+      : {}),
+    joinPolicy: saved?.joinPolicy ?? "invite",
+    whitelist: (saved?.whitelist ?? []).filter((key) => agentKeys.has(key)),
+  };
+}
 
 /**
  * A saved registry may name a contact that no longer exists (or was never written),
@@ -117,7 +166,17 @@ const BUILT_IN: HqRegistryView = {
 export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegistryView {
   const agents = saved && saved.agents.length > 0 ? saved.agents : null;
   const rooms = saved && saved.rooms.length > 0 ? saved.rooms : null;
-  if (!agents && !rooms) return BUILT_IN;
+  const ledger = (roomIds: ReadonlySet<string>, agentKeys: ReadonlySet<string>) =>
+    hqLedgerView(saved, roomIds, agentKeys);
+  if (!agents && !rooms) {
+    return {
+      ...BUILT_IN,
+      ...ledger(
+        new Set(BUILT_IN.rooms.map((room) => room.id)),
+        new Set(BUILT_IN.agents.map((agent) => agent.key)),
+      ),
+    };
+  }
   const resolvedAgents: readonly HqAgent[] = agents ?? HQ_AGENTS;
   const agentKeys = new Set(resolvedAgents.map((agent) => agent.key));
   const seenRoomIds = new Set<string>();
@@ -127,7 +186,8 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     seenRoomIds.add(room.id);
     return true;
   });
-  if (resolvedRooms.length === 0) return BUILT_IN;
+  if (resolvedRooms.length === 0)
+    return { ...BUILT_IN, ...ledger(new Set(HQ_ROOMS.map((room) => room.id)), agentKeys) };
   const normalizedRooms = normalizeHqRoomParents(resolvedRooms).map((room) =>
     cleanGroupRoles(room, agentKeys),
   );
@@ -175,6 +235,7 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
     internalMessages,
     events,
     observations,
+    ...ledger(roomIds, agentKeys),
   };
 }
 
@@ -373,7 +434,61 @@ export function hqDirectRoom(rooms: readonly HqRoom[], agent: HqAgent): HqRoom |
   return rooms.find((room) => room.kind === "direct" && room.agentKey === agent.key);
 }
 
-/** An editable snapshot of what HQ currently shows (saved registry or the built-in one). */
+/** The 1:1 room of a contact, added on first use (same shape hqRegistryAddAgent gives it). */
+export function hqRegistryOpenDirectRoom(registry: HqRegistry, agent: HqAgent): HqRegistry {
+  if (hqDirectRoom(registry.rooms, agent) !== undefined) return registry;
+  const direct: HqRoom = {
+    id: agent.key,
+    kind: "direct",
+    name: agent.name,
+    threadId: agent.seatThreadId,
+    agentKey: agent.key,
+  };
+  return { ...registry, rooms: [...registry.rooms, direct] };
+}
+
+/**
+ * A group room for the selected contacts. Its seat thread starts as a placeholder
+ * (the convention settings subgroups use) that the host replaces once the room is used.
+ */
+export function hqRegistryCreateGroup(
+  registry: HqRegistry,
+  memberKeys: readonly string[],
+  name: string,
+): HqRegistry {
+  const members = memberKeys.filter((key) => registry.agents.some((agent) => agent.key === key));
+  const trimmed = name.trim();
+  const room: HqRoom = {
+    id: `group-${randomUUID()}`,
+    kind: "group",
+    name: trimmed.length > 0 ? trimmed : members.join(", "),
+    threadId: ThreadId.make(`mcp:${randomUUID()}`),
+    memberKeys: members,
+  };
+  return { ...registry, rooms: [...registry.rooms, room] };
+}
+
+/**
+ * A room whose session thread was deleted cannot come back on its own: the next message would
+ * target a thread the server no longer has. Point the room at a fresh seat so the next message
+ * starts a new session; the message log stays with the room.
+ */
+export function hqRegistryRestartRoomSession(registry: HqRegistry, roomId: string): HqRegistry {
+  const target = registry.rooms.find((room) => room.id === roomId);
+  // A direct room's thread IS its contact's live seat thread; minting a fresh id would sever the
+  // link to the agent. Only group rooms own a disposable session thread that can be restarted.
+  if (target === undefined || target.kind === "direct") return registry;
+  return {
+    ...registry,
+    rooms: registry.rooms.map((room) =>
+      room.id === roomId ? { ...room, threadId: ThreadId.make(`mcp:${randomUUID()}`) } : room,
+    ),
+  };
+}
+
+/** An editable snapshot of what HQ currently shows (saved registry or the built-in one).
+ *  The message log, read marks, moderator and join policy travel with it, so saving
+ *  the registry forms never wipes what the rooms remember. */
 export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRegistry {
   const view = resolveHqRegistry(saved);
   return {
@@ -385,6 +500,11 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     internalMessages: view.internalMessages.map((message) => ({ ...message })),
     events: view.events.map((event) => ({ ...event })),
     observations: view.observations.map((observation) => ({ ...observation })),
+    messages: view.messages.map((row) => ({ ...row, mentions: [...row.mentions] })),
+    readMarks: { ...view.readMarks },
+    ...(view.moderator === undefined ? {} : { moderator: { ...view.moderator } }),
+    joinPolicy: view.joinPolicy,
+    whitelist: [...view.whitelist],
   };
 }
 

@@ -64,6 +64,92 @@ export function useEnvironmentThread(
   return state;
 }
 
+const THREAD_STATES_KEY_SEPARATOR = "\u0000";
+
+/**
+ * Several seat threads of one environment in a single atom, keyed by thread id. The HQ
+ * contact list watches every seat this way, so one change re-renders the list once
+ * instead of once per seat, and the family key stays a string (atoms are memoized
+ * by key equality, so a fresh object per call would mount a fresh atom per render).
+ */
+const environmentThreadStatesAtom = Atom.family((key: string) => {
+  const [environmentId, ...threadIds] = key.split(THREAD_STATES_KEY_SEPARATOR) as [
+    EnvironmentId,
+    ...ThreadId[],
+  ];
+  const atoms = threadIds.map((threadId) => environmentThreads.stateAtom(environmentId, threadId));
+  return Atom.make((get) =>
+    Object.fromEntries(
+      atoms.map((atom, index) => [
+        threadIds[index]!,
+        AsyncResult.getOrElse(get(atom), () => EMPTY_ENVIRONMENT_THREAD_STATE),
+      ]),
+    ),
+  ).pipe(Atom.withLabel(`web-environment-thread-states:${environmentId}`));
+});
+
+const EMPTY_THREAD_STATES_ATOM = Atom.make<Readonly<Record<string, EnvironmentThreadState>>>(
+  {},
+).pipe(Atom.withLabel("web-environment-thread-states:empty"));
+
+/** The live state of each listed seat thread, by thread id; unknown ids are absent. */
+export function useEnvironmentThreadStates(
+  environmentId: EnvironmentId | null,
+  threadIds: ReadonlyArray<ThreadId>,
+): Readonly<Record<string, EnvironmentThreadState>> {
+  const key =
+    environmentId === null || threadIds.length === 0
+      ? null
+      : [environmentId, ...threadIds].join(THREAD_STATES_KEY_SEPARATOR);
+  return useAtomValue(key === null ? EMPTY_THREAD_STATES_ATOM : environmentThreadStatesAtom(key));
+}
+
+const SEAT_KEY_SEPARATOR = "\u0001";
+
+/** Seat threads that may live on different machines, each on the machine its contact is bound to. */
+export interface SeatThread {
+  readonly environmentId: EnvironmentId | null;
+  readonly threadId: ThreadId;
+}
+
+const seatThreadStatesAtom = Atom.family((key: string) => {
+  const seats = key.split(SEAT_KEY_SEPARATOR).map((entry) => {
+    const [environmentId, threadId] = entry.split(THREAD_STATES_KEY_SEPARATOR) as [
+      EnvironmentId,
+      ThreadId,
+    ];
+    return { environmentId, threadId };
+  });
+  const atoms = seats.map((seat) =>
+    environmentThreads.stateAtom(seat.environmentId, seat.threadId),
+  );
+  return Atom.make((get) =>
+    Object.fromEntries(
+      atoms.map((atom, index) => [
+        seats[index]!.threadId,
+        AsyncResult.getOrElse(get(atom), () => EMPTY_ENVIRONMENT_THREAD_STATE),
+      ]),
+    ),
+  ).pipe(Atom.withLabel("web-seat-thread-states"));
+});
+
+/**
+ * The live state of seat threads spread over several environments in one atom, by thread id.
+ * Seats whose environment is not known yet are skipped.
+ */
+export function useSeatThreadStates(
+  seats: ReadonlyArray<SeatThread>,
+): Readonly<Record<string, EnvironmentThreadState>> {
+  const known = seats.filter((seat) => seat.environmentId !== null);
+  const key =
+    known.length === 0
+      ? null
+      : known
+          .map((seat) => [seat.environmentId, seat.threadId].join(THREAD_STATES_KEY_SEPARATOR))
+          .join(SEAT_KEY_SEPARATOR);
+  return useAtomValue(key === null ? EMPTY_THREAD_STATES_ATOM : seatThreadStatesAtom(key));
+}
+
 const isRunning = (status: string) =>
   status === "preparing" || status === "queued" || status === "starting" || status === "running";
 

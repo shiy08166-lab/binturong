@@ -283,7 +283,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         <>
           <SidebarUtilityItem
             icon={<MessagesSquareIcon />}
-            label={gt("HQ contacts")}
+            label={gt("Contacts")}
             onClick={() => {
               closeMobileSidebar();
               void navigate({ to: "/hq/$roomId", params: { roomId: "group" } });

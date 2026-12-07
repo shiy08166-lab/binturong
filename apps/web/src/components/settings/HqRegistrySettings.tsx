@@ -41,6 +41,7 @@ import type {
 } from "../../hq/registry";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
+import { HqMachineSelect } from "../hq/HqMachineSelect";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -325,6 +326,19 @@ export function HqRegistrySettingsPanel() {
                     label={gt("Contact name") + " " + agent.key}
                     value={agent.name}
                     onCommit={(name) => save(hqRegistryUpsertAgent(registry, { ...agent, name }))}
+                  />
+                  <HqMachineSelect
+                    label={gt("Machine") + " " + agent.key}
+                    value={agent.environmentId}
+                    onChange={(environmentId) => {
+                      const { environmentId: _previous, ...rest } = agent;
+                      save(
+                        hqRegistryUpsertAgent(
+                          registry,
+                          environmentId === undefined ? rest : { ...rest, environmentId },
+                        ),
+                      );
+                    }}
                   />
                   <Button
                     type="button"

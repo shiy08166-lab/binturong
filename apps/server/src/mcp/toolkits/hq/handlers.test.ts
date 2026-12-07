@@ -8,6 +8,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -17,6 +18,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -112,11 +114,21 @@ const makeLayer = (
   };
 };
 
+// Server-side services the HQ handlers resolve: the projection store the read fallback and
+// panorama query, the crypto for ids, and the state directory the room-log archive writes to.
+const hqServerLayer = Layer.mergeAll(
+  NodeSqliteClient.layer({ filename: ":memory:" }),
+  NodeCrypto.layer,
+  ServerConfig.layerTest(process.cwd(), { prefix: "t3-hq-" }).pipe(
+    Layer.provide(NodeServices.layer),
+  ),
+);
+
 const provideHq = <R, E, RX>(layer: Layer.Layer<R, E, RX>) =>
   Effect.provide(
     McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
       Layer.provideMerge(layer),
-      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(hqServerLayer),
     ),
   );
 
@@ -518,8 +530,7 @@ it.effect("threads panorama maps seats, rooms, latest sessions and links", () =>
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
           Layer.provideMerge(layer),
-          Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-          Layer.provideMerge(NodeCrypto.layer),
+          Layer.provideMerge(hqServerLayer),
         ),
       ),
     );
@@ -571,8 +582,7 @@ it.effect(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
             Layer.provideMerge(layer),
-            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-            Layer.provideMerge(NodeCrypto.layer),
+            Layer.provideMerge(hqServerLayer),
           ),
         ),
       );
@@ -632,8 +642,7 @@ const provideHqSql = <R, E, RX>(layer: Layer.Layer<R, E, RX>) =>
   Effect.provide(
     McpToolAccess.HandlersLayer.layer(HqHandlers.layer).pipe(
       Layer.provideMerge(layer),
-      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
-      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(hqServerLayer),
     ),
   );
 

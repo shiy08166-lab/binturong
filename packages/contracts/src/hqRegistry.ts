@@ -42,8 +42,18 @@ export const HqAgentSetting = Schema.Struct({
   transport: Schema.optionalKey(HqAgentTransport),
   capabilities: Schema.optionalKey(HqAgentCapabilities),
   admission: Schema.optionalKey(HqAgentAdmission),
+  /**
+   * The machine this contact's seat thread runs on (a linked or SSH environment). Omitted means the
+   * primary environment, which is where every seat lived before seats could be bound to a machine.
+   */
+  environmentId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type HqAgentSetting = typeof HqAgentSetting.Type;
+
+/** The environment a contact's seat runs on; the registry only records the exceptions. */
+export function hqAgentEnvironmentId(agent: HqAgentSetting, primaryEnvironmentId: string): string {
+  return agent.environmentId || primaryEnvironmentId;
+}
 
 const HqRoomBase = {
   id: TrimmedNonEmptyString,
@@ -210,9 +220,77 @@ export const HqObservationSetting = Schema.Struct({
 });
 export type HqObservationSetting = typeof HqObservationSetting.Type;
 
+export const HqMessageKind = Schema.Literals(["text", "system", "task", "mention"]);
+export type HqMessageKind = typeof HqMessageKind.Type;
+
+export const HqMessageDelivery = Schema.Literals(["pending", "sent", "failed"]);
+export type HqMessageDelivery = typeof HqMessageDelivery.Type;
+
+/** Moderator rules that leave a record; every one of them can be undone from the records tab. */
+export const HqModeratorAction = Schema.Literals([
+  "mute",
+  "auto-approve",
+  "assign",
+  "retry",
+  "escalate",
+  "fallback",
+]);
+export type HqModeratorAction = typeof HqModeratorAction.Type;
+
+/**
+ * One row of a room's message log. The log is the source of truth for what was said
+ * in a room: threads execute, the log remembers. `authorKey` is "user", a contact
+ * key, "host" (Binturong's own seat) or "system" for records nobody typed.
+ */
+export const HqMessageSetting = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  roomId: TrimmedNonEmptyString,
+  authorKey: TrimmedNonEmptyString,
+  /** Thread that produced the row, when a seat wrote it. */
+  authorThreadId: Schema.optionalKey(TrimmedNonEmptyString),
+  kind: HqMessageKind,
+  body: TrimmedString,
+  replyToId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Contact keys and "user" named in the body. */
+  mentions: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Writer-stamped epoch milliseconds; rows sort by this, then by append order. */
+  createdAt: Schema.Number,
+  delivery: HqMessageDelivery.pipe(Schema.withDecodingDefault(Effect.succeed("sent"))),
+  /** A moderator record that needs the user: rendered as a real message, not a thin row. */
+  attention: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Set by the moderator automation; names the rule that produced the row. */
+  action: Schema.optionalKey(HqModeratorAction),
+  /** Contact a moderator action is about. */
+  targetKey: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Record this row revokes: the undo of a mute or an auto-approval. */
+  retractsId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type HqMessageSetting = typeof HqMessageSetting.Type;
+
+/**
+ * Who may join a group without asking the user. "open" admits everyone, "whitelist"
+ * admits listed contacts and asks about the rest, "invite" asks about everyone.
+ */
+export const HqJoinPolicy = Schema.Literals(["invite", "whitelist", "open"]);
+export type HqJoinPolicy = typeof HqJoinPolicy.Type;
+
 export const HqRegistry = Schema.Struct({
   agents: Schema.Array(HqAgentSetting),
   rooms: Schema.Array(HqRoomSetting),
+  /**
+   * Room message log (see HqMessageSetting). Optional so registries written before
+   * the log existed still decode; every helper treats a missing log as empty.
+   */
+  messages: Schema.optionalKey(Schema.Array(HqMessageSetting)),
+  /** Last read message id per room, for unread counts. */
+  readMarks: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString)),
+  /** Who moderates rooms without their own owner; omitted means the host seat. */
+  moderator: Schema.optionalKey(Schema.Struct({ agentKey: TrimmedNonEmptyString })),
+  joinPolicy: Schema.optionalKey(HqJoinPolicy),
+  /** Contacts a "whitelist" join policy admits without asking. */
+  whitelist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   membershipRequests: Schema.Array(HqMembershipRequestSetting).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -238,6 +316,10 @@ export const EMPTY_HQ_REGISTRY: HqRegistry = {
   internalMessages: [],
   events: [],
   observations: [],
+  messages: [],
+  readMarks: {},
+  joinPolicy: "invite",
+  whitelist: [],
 };
 
 /**
@@ -504,4 +586,248 @@ export function hqRegistrySetTaskStatus(
     payloadRef: `task:${id}`,
     at: refs.at,
   });
+}
+
+/** Rows a room keeps in the registry before the oldest ones move to the archive. */
+export const HQ_MESSAGE_CAP_PER_ROOM = 2000;
+
+/** How long a moderator mute lasts; a later retract ends it sooner. */
+export const HQ_MUTE_WINDOW_MS = 10 * 60 * 1000;
+
+/** Every row of one room in order: by creation time, then by append order. */
+export function hqMessagesForRoom(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  roomId: string,
+): ReadonlyArray<HqMessageSetting> {
+  return (messages ?? [])
+    .map((row, index) => ({ row, index }))
+    .filter((entry) => entry.row.roomId === roomId)
+    .sort((left, right) => left.row.createdAt - right.row.createdAt || left.index - right.index)
+    .map((entry) => entry.row);
+}
+
+/**
+ * Append one row to the log. The room must exist; "user", "host" and "system" may
+ * write anywhere, a contact only into rooms it belongs to. A repeated id is a
+ * no-op, so a retried delivery never shows a row twice.
+ */
+export function hqRegistryAppendMessage(
+  registry: HqRegistry,
+  message: HqMessageSetting,
+): HqRegistry {
+  const room = registry.rooms.find((candidate) => candidate.id === message.roomId);
+  if (!room) return registry;
+  const builtIn =
+    message.authorKey === "user" || message.authorKey === "host" || message.authorKey === "system";
+  if (!builtIn) {
+    if (!registry.agents.some((agent) => agent.key === message.authorKey)) return registry;
+    if (room.kind === "direct" && room.agentKey !== message.authorKey) return registry;
+    // A group takes rows from its owner and members only: observers never write.
+    const role = hqRoomRole(room, message.authorKey);
+    if (room.kind === "group" && role !== "owner" && role !== "member") return registry;
+  }
+  const messages = registry.messages ?? [];
+  if (messages.some((row) => row.id === message.id)) return registry;
+  return { ...registry, messages: [...messages, message] };
+}
+
+/** The rows beyond the per-room cap, oldest first. The caller archives them first. */
+export function hqMessagesBeyondCap(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  roomId: string,
+  cap = HQ_MESSAGE_CAP_PER_ROOM,
+): ReadonlyArray<HqMessageSetting> {
+  const rows = hqMessagesForRoom(messages, roomId);
+  return rows.length > cap ? rows.slice(0, rows.length - cap) : [];
+}
+
+/** Drop rows by id; unknown ids change nothing. */
+export function hqRegistryDropMessages(
+  registry: HqRegistry,
+  ids: ReadonlyArray<string>,
+): HqRegistry {
+  if (ids.length === 0 || !registry.messages) return registry;
+  const drop = new Set(ids);
+  return { ...registry, messages: registry.messages.filter((row) => !drop.has(row.id)) };
+}
+
+/** Mark one row delivered or failed; unknown ids change nothing. */
+export function hqRegistrySetMessageDelivery(
+  registry: HqRegistry,
+  id: string,
+  delivery: HqMessageDelivery,
+): HqRegistry {
+  if (!registry.messages?.some((row) => row.id === id && row.delivery !== delivery))
+    return registry;
+  return {
+    ...registry,
+    messages: registry.messages.map((row) => (row.id === id ? { ...row, delivery } : row)),
+  };
+}
+
+/** Move a room's read mark forward; a mark never goes back, so unread counts only fall. */
+export function hqRegistryMarkRead(
+  registry: HqRegistry,
+  roomId: string,
+  messageId: string,
+): HqRegistry {
+  const rows = hqMessagesForRoom(registry.messages, roomId);
+  const index = rows.findIndex((row) => row.id === messageId);
+  if (index < 0) return registry;
+  const mark = registry.readMarks?.[roomId];
+  if (mark !== undefined) {
+    const currentIndex = rows.findIndex((row) => row.id === mark);
+    if (currentIndex >= index) return registry;
+  }
+  return { ...registry, readMarks: { ...registry.readMarks, [roomId]: messageId } };
+}
+
+/** Rows the user has not read yet in one room, newest last. */
+function hqUnreadMessages(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  readMarks: Readonly<Record<string, string>> | undefined,
+  roomId: string,
+): ReadonlyArray<HqMessageSetting> {
+  const rows = hqMessagesForRoom(messages, roomId);
+  const mark = readMarks?.[roomId];
+  const index = mark === undefined ? -1 : rows.findIndex((row) => row.id === mark);
+  return rows.slice(index + 1);
+}
+
+/**
+ * Unread count of one room: what others said and what needs attention. Plain
+ * system records do not count, a moderator record that needs the user does.
+ */
+export function hqUnreadCount(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  readMarks: Readonly<Record<string, string>> | undefined,
+  roomId: string,
+): number {
+  return hqUnreadMessages(messages, readMarks, roomId).filter(
+    (row) => (row.authorKey !== "user" && row.kind !== "system") || row.attention,
+  ).length;
+}
+
+/** Unread rows that mention "user"; the room list shows them with an @. */
+export function hqUnreadMentions(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  readMarks: Readonly<Record<string, string>> | undefined,
+  roomId: string,
+): ReadonlyArray<HqMessageSetting> {
+  return hqUnreadMessages(messages, readMarks, roomId).filter((row) =>
+    row.mentions.includes("user"),
+  );
+}
+
+/** Who moderates one room: its own owner, else the registry moderator, else the host. */
+export function hqRoomModeratorKey(
+  registry: Pick<HqRegistry, "moderator">,
+  room: { readonly kind: HqRoomSetting["kind"]; readonly ownerKey?: string },
+): string {
+  if (room.kind === "group" && room.ownerKey !== undefined) return room.ownerKey;
+  return registry.moderator?.agentKey ?? "host";
+}
+
+/** Whether the join policy settles a request without the user: "approve" or null. */
+export function hqMembershipAutoDecision(
+  registry: Pick<HqRegistry, "joinPolicy" | "whitelist">,
+  agentKey: string,
+): "approve" | null {
+  const policy = registry.joinPolicy ?? "invite";
+  if (policy === "open") return "approve";
+  if (policy === "whitelist" && (registry.whitelist ?? []).includes(agentKey)) return "approve";
+  return null;
+}
+
+/** Moderator records of one room, newest first: the room's records tab. */
+export function hqModeratorRecords(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  roomId: string,
+): ReadonlyArray<HqMessageSetting> {
+  return hqMessagesForRoom(messages, roomId)
+    .filter((row) => row.action !== undefined)
+    .reverse();
+}
+
+/**
+ * Contacts a moderator mute currently silences in one room: a "mute" record inside
+ * the window that no later row retracts.
+ */
+export function hqRoomMutedAgentKeys(
+  messages: ReadonlyArray<HqMessageSetting> | undefined,
+  roomId: string,
+  now: number,
+): ReadonlySet<string> {
+  const muted = new Set<string>();
+  const rows = hqMessagesForRoom(messages, roomId);
+  for (const row of rows) {
+    // Rows stamped after "now" have not happened yet for the caller.
+    if (row.createdAt > now) continue;
+    if (row.retractsId !== undefined) {
+      const retracted = rows.find((candidate) => candidate.id === row.retractsId);
+      if (retracted?.targetKey !== undefined) muted.delete(retracted.targetKey);
+      continue;
+    }
+    if (row.action !== "mute" || row.targetKey === undefined) continue;
+    if (now - row.createdAt > HQ_MUTE_WINDOW_MS) continue;
+    muted.add(row.targetKey);
+  }
+  return muted;
+}
+
+/** Undo one moderator record by appending a row that retracts it. */
+export function hqRegistryRetractAction(
+  registry: HqRegistry,
+  recordId: string,
+  at: number,
+  actorId = "user",
+): HqRegistry {
+  const record = registry.messages?.find((row) => row.id === recordId);
+  if (!record || record.action === undefined || record.retractsId !== undefined) return registry;
+  return hqRegistryAppendMessage(registry, {
+    id: `undo-${recordId}`,
+    roomId: record.roomId,
+    authorKey: actorId,
+    kind: "system",
+    body: "",
+    mentions: [],
+    createdAt: at,
+    delivery: "sent",
+    attention: false,
+    action: record.action,
+    ...(record.targetKey === undefined ? {} : { targetKey: record.targetKey }),
+    retractsId: recordId,
+  });
+}
+
+/**
+ * Who a message in one room should reach right now. Work never waits for every
+ * contact: mentioned members come first, otherwise the online members that may
+ * speak; a direct room reaches its contact only while it is online. Contacts that
+ * are offline, pending or observers are left for the log, not for the dispatch.
+ */
+export function hqRoomDispatchTargets(
+  room: HqRoomSetting,
+  agents: ReadonlyArray<Pick<HqAgentSetting, "key" | "admission">>,
+  onlineKeys: ReadonlySet<string>,
+  mentioned: ReadonlyArray<string> = [],
+): ReadonlyArray<string> {
+  const maySpeak = (agentKey: string) =>
+    onlineKeys.has(agentKey) &&
+    agents.find((agent) => agent.key === agentKey)?.admission !== "pending";
+  if (room.kind === "direct") return maySpeak(room.agentKey) ? [room.agentKey] : [];
+  const speakers = room.memberKeys.filter(
+    (agentKey) => hqRoomRole(room, agentKey) !== "observer" && maySpeak(agentKey),
+  );
+  const named = speakers.filter((agentKey) => mentioned.includes(agentKey));
+  return named.length > 0 ? named : speakers;
+}
+
+/** Members of one room that are offline right now, for the "delivers when back" hint. */
+export function hqRoomOfflineMemberKeys(
+  room: HqRoomSetting,
+  onlineKeys: ReadonlySet<string>,
+): ReadonlyArray<string> {
+  const members = room.kind === "group" ? room.memberKeys : [room.agentKey];
+  return members.filter((agentKey) => !onlineKeys.has(agentKey));
 }
