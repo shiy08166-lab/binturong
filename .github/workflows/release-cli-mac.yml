@@ -1,0 +1,147 @@
+# Builds the macOS (Apple Silicon) CLI archive that the Binturong desktop downloads onto a Mac when it
+# bootstraps the SSH remote runtime (packages/ssh/src/tunnel.ts, "install remote t3 runtime"):
+#
+#   https://github.com/shiy08166-lab/binturong/releases/download/v<version>/t3-<version>-darwin-arm64.tar.gz
+#   https://github.com/shiy08166-lab/binturong/releases/download/v<version>/SHA256SUMS
+#
+# The download URL always names a `v<version>` release tag, so the assets are attached to a release tagged
+# `v<version>` (created at the tagged commit when it does not exist yet) even when this run was started by a
+# `binturong-v<version>` tag. Modelled on the CLI-archive steps of release.yml and release-desktop.yml. The
+# binary is signed ad hoc (no Developer ID certificate), so macOS still asks before the first launch.
+# Linux and Windows archives are not built here.
+
+name: Release CLI (macOS Apple Silicon)
+
+on:
+  push:
+    tags:
+      - "binturong-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build (X.Y.Z, written to the package manifests). Defaults to apps/server/package.json."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build t3 CLI archive for darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          # Plain git instead of actions/checkout: .repos/ holds gitlinks the checkout action's credential
+          # cleanup fails on (same reason as release.yml).
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "${GITHUB_REF}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Set up Node, vite-plus and pnpm dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      # Reads apps/server/package.json on manual runs, so it runs after the Node setup.
+      - name: Resolve release version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [[ -z "$version" ]]; then
+            if [[ "$REF_TYPE" == "tag" ]]; then
+              version="${REF_NAME#binturong-v}"
+            else
+              version="$(node -p 'require("./apps/server/package.json").version')"
+            fi
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::\"${version}\" is not a release version (expected X.Y.Z); pass the version input explicitly."
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Align package versions with the release
+        run: node scripts/update-release-package-versions.ts "${{ steps.version.outputs.version }}"
+
+      - name: Build web client and server bundle
+        run: vp run --filter t3 build
+
+      # The single-executable is built natively (no --target), so the runner has to be the target platform.
+      - name: Check the runner is Apple Silicon
+        run: '[[ "$(uname -s -m)" == "Darwin arm64" ]] || { echo "::error::needs an arm64 macOS runner"; exit 1; }'
+
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target aarch64-apple-darwin
+
+      - name: Build CLI single-executable
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - name: Stage resource monitor for the CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/darwin-arm64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor "$target_dir/"
+
+      - name: Build CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-cli-archive.ts \
+            --platform mac \
+            --arch arm64 \
+            --version "${{ steps.version.outputs.version }}" \
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --output-dir release-cli
+
+      - name: Smoke-test the CLI archive
+        run: >-
+          node scripts/smoke-cli-archive.ts
+          --archive "release-cli/t3-${{ steps.version.outputs.version }}-darwin-arm64.tar.gz"
+          --expect-version "${{ steps.version.outputs.version }}"
+
+      - name: Write SHA256SUMS
+        shell: bash
+        working-directory: release-cli
+        run: |
+          set -euo pipefail
+          # macOS has no sha256sum; shasum prints the same "<sha>  <file>" lines the bootstrap parses.
+          shasum -a 256 t3-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload cli-mac-arm64 artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-mac-arm64
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach archive to the release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.version.outputs.version }}
+          body: macOS (Apple Silicon) CLI archive for the Binturong desktop's SSH remote runtime.
+          files: |
+            release-cli/t3-${{ steps.version.outputs.version }}-darwin-arm64.tar.gz
+            release-cli/SHA256SUMS
+          fail_on_unmatched_files: true
