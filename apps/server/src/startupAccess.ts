@@ -43,13 +43,13 @@ export const isLoopbackHost = (host: string | undefined): boolean => {
 };
 
 /**
- * Container and VM networks (Docker, libvirt, VMware, VirtualBox, Hyper-V, and
- * macOS's `bridge100`+) have private addresses only this machine reaches. A
- * host bridge such as `br0` or Proxmox's `vmbr0` carries the LAN address, so
- * it stays listed.
+ * Container, VM and Kubernetes networks (Docker, libvirt, Hyper-V, macOS's
+ * `bridge100`+, kube-proxy's `kube-ipvs0`, Calico's `tunl0`, ...) have private
+ * addresses only this machine reaches. A host bridge such as `br0` or
+ * Proxmox's `vmbr0` carries the LAN address, so it stays listed.
  */
 const VIRTUAL_INTERFACE =
-  /^(docker|br-|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|lxcbr|lxdbr|bridge[1-9]\d\d)/;
+  /^(docker|br-|veth|virbr|vmnet|vboxnet|vEthernet|podman|cni|flannel|cali|tunl|kube-ipvs|lxcbr|lxdbr|bridge[1-9]\d\d)/;
 
 /**
  * systemd-nspawn's `ve-*`/`vz-*` and NixOS containers' `vb-*` name host-side
