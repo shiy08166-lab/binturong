@@ -52,7 +52,9 @@ import { Button } from "../ui/button";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { HqDetailsPane, type HqDetailsTab } from "./HqDetailsPane";
 import { HqManageSection } from "./HqManageSection";
+import type { HqComposerSubmitOptions } from "./HqComposer";
 import { HqRoomListPane } from "./HqRoomListPane";
+import type { HqTaskCardActionHandler } from "./HqMessageRow";
 import { useHqRoomSession } from "./HqRoomSession";
 import { HqStreamPane } from "./HqStreamPane";
 
@@ -123,6 +125,7 @@ function HqRoomSessionPane({
   onMarkRead,
   onRestartRoomSession,
   onOpenTask,
+  onTaskAction,
   detailsToggle,
   backToggle,
   streamVisible,
@@ -143,6 +146,8 @@ function HqRoomSessionPane({
   onMarkRead: (roomId: string, messageId: string) => void;
   onRestartRoomSession: (roomId: string) => void;
   onOpenTask: (task: HqTask | undefined) => void;
+  /** Card-level task actions (cancel/approve/reassign/add) filed as registry intents. */
+  onTaskAction: HqTaskCardActionHandler;
   detailsToggle: ReactNode;
   backToggle: ReactNode;
   streamVisible: boolean;
@@ -158,6 +163,7 @@ function HqRoomSessionPane({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
+  const [replyTo, setReplyTo] = useState<HqMessageSetting | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const rows = hqMessagesForRoom(registry.messages, room.id);
@@ -174,6 +180,9 @@ function HqRoomSessionPane({
     moderatorKey === "host"
       ? m(msg("Binturong"))
       : (registry.agents.find((a) => a.key === moderatorKey)?.name ?? moderatorKey);
+  // Only group rooms expose the explicit dispatch button; a direct room's every message
+  // auto-triggers its seat, so plain send is already the trigger there (AC-24/25).
+  const dispatchLabel = room.kind === "group" ? m(msg("Dispatch")) : undefined;
   // The newest unread moderator escalation stays pinned above the stream until it is read.
   const attentionBanner = unreadAttention(rows, registry.readMarks, room.id).at(-1);
   const lastItem = stream.at(-1);
@@ -232,20 +241,34 @@ function HqRoomSessionPane({
 
   // React Compiler skips a component that uses try/finally, so the outcome is settled on the
   // promise chain. Promise.resolve() turns a synchronous throw into a rejection like try did.
-  const sendMessage = (text: string, mentions: readonly string[]) => {
+  const sendMessage = (
+    text: string,
+    mentions: readonly string[],
+    options?: HqComposerSubmitOptions,
+  ) => {
     if (!environmentId || sending || sendBlocked) return;
     setSending(true);
     setSendError(null);
+    // A group dispatch names the moderator and files the row as kind "task" so the
+    // reactor sees a trigger without an @; casual chat stays kind "text" and wakes
+    // nobody. Replying to a row queues steering along with the message (AC-09).
+    const triggerMentions =
+      options?.dispatch === true && !mentions.includes(moderatorKey)
+        ? [...mentions, moderatorKey]
+        : mentions;
     const row = buildUserMessage({
       roomId: room.id,
       body: text,
-      mentions,
+      mentions: triggerMentions,
       now: Date.now(),
       id: randomUUID(),
+      ...(replyTo === null ? {} : { replyToId: replyTo.id }),
+      ...(options?.dispatch === true ? { dispatch: true } : {}),
     });
     onIntent({ type: "postUserMessage", message: row });
     onDraftChange("");
     setFollowLatest(true);
+    setReplyTo(null);
     return dispatchText(text, row.id);
   };
 
@@ -259,6 +282,15 @@ function HqRoomSessionPane({
 
   const tasks = hqTasksForRoom(registry.tasks, room.id);
   const offlineHint = offlineDeliveryHint(room, onlineKeys);
+  // Reassign picks among the room's contacts; "add" offers contacts not in the room yet,
+  // which files a setRoomMembership intent before the new contact can take work (AC-06).
+  const addCandidates =
+    room.kind === "group"
+      ? registry.agents.filter(
+          (candidate) =>
+            !room.memberKeys.includes(candidate.key) && !room.observerKeys?.includes(candidate.key),
+        )
+      : [];
 
   const replyPreviewFor = (row: HqMessageSetting): string | undefined => {
     if (row.replyToId === undefined) return undefined;
@@ -285,7 +317,13 @@ function HqRoomSessionPane({
       attentionBanner={attentionBanner}
       retractableIds={retractableIds}
       tasks={tasks}
+      onTaskAction={onTaskAction}
+      reassignCandidates={room.kind === "group" ? members.contacts : undefined}
+      addCandidates={addCandidates}
       replyPreviewFor={replyPreviewFor}
+      onReply={(row) => setReplyTo(row)}
+      replyTo={replyTo ?? undefined}
+      onCancelReply={() => setReplyTo(null)}
       onMarkAttentionRead={(row) => onMarkRead(room.id, row.id)}
       onRetract={(row) => onIntent({ type: "retractAction", recordId: row.id, at: Date.now() })}
       onResend={resend}
@@ -293,6 +331,7 @@ function HqRoomSessionPane({
       draft={draft}
       onDraftChange={onDraftChange}
       onSend={sendMessage}
+      dispatchLabel={dispatchLabel}
       sending={sending}
       sendError={sendError ?? undefined}
       sendBlocked={sendBlocked}
@@ -403,6 +442,108 @@ export function HqPage({ roomId }: { roomId: string }) {
     submitIntent({ type: "setModerator", agentKey: agentKey ?? null });
   };
 
+  // Card-level task actions (AC-06/AC-23). Cancel and resume are plain taskAction intents;
+  // a reassign swaps the assignee in place unless the branch is running — a running branch
+  // is cancelled and retried as a new task so the old thread is never silently orphaned.
+  const handleTaskAction: HqTaskCardActionHandler = (task, action, agentKey) => {
+    const at = Date.now();
+    if (action === "cancel") {
+      submitIntent({ type: "taskAction", taskId: task.id, status: "cancelled", at });
+      return;
+    }
+    if (action === "approve") {
+      submitIntent({
+        type: "taskAction",
+        taskId: task.id,
+        status: "running",
+        ...(task.providerRef === undefined ? {} : { providerRef: task.providerRef }),
+        at,
+      });
+      return;
+    }
+    if (action === "add") {
+      if (room.kind !== "group" || agentKey === undefined || room.memberKeys.includes(agentKey)) {
+        return;
+      }
+      submitIntent({
+        type: "setRoomMembership",
+        roomId: room.id,
+        memberKeys: [...room.memberKeys, agentKey],
+      });
+      return;
+    }
+    if (agentKey === undefined || agentKey === task.agentKey) return;
+    const source = registry.tasks.find((candidate) => candidate.id === task.id);
+    if (source === undefined) return;
+    if (task.status !== "running") {
+      submitIntent({ type: "upsertTask", task: { ...source, agentKey } });
+      return;
+    }
+    submitIntent({ type: "taskAction", taskId: task.id, status: "cancelled", at });
+    const {
+      providerRef: _providerRef,
+      resultRef: _resultRef,
+      worktreePath: _worktreePath,
+      branch: _branch,
+      ...rest
+    } = source;
+    submitIntent({
+      type: "upsertTask",
+      task: {
+        ...rest,
+        id: randomUUID(),
+        agentKey,
+        status: "proposed",
+        attempt: (source.attempt ?? 1) + 1,
+        retryOf: task.id,
+        dispatchOrigin: "user",
+      },
+    });
+  };
+
+  // Details-pane actions (AC-06/AC-19). Retry re-commissions a failed task with the same
+  // agent; escalate is visibility only — failed is terminal, so the row asks the user.
+  const retryTask = (task: HqTask) => {
+    const source = registry.tasks.find((candidate) => candidate.id === task.id);
+    if (source === undefined) return;
+    const {
+      providerRef: _providerRef,
+      resultRef: _resultRef,
+      worktreePath: _worktreePath,
+      branch: _branch,
+      ...rest
+    } = source;
+    submitIntent({
+      type: "upsertTask",
+      task: {
+        ...rest,
+        id: randomUUID(),
+        status: "proposed",
+        attempt: (source.attempt ?? 1) + 1,
+        retryOf: task.id,
+        dispatchOrigin: "user",
+      },
+    });
+  };
+  const escalateTask = (task: HqTask) => {
+    submitIntent({
+      type: "postUserMessage",
+      message: {
+        id: randomUUID(),
+        roomId: room.id,
+        authorKey: "user",
+        kind: "system",
+        body: m(msg("[Escalated] {title} needs your decision"), { title: task.title }),
+        mentions: [],
+        createdAt: Date.now(),
+        delivery: "sent",
+        attention: true,
+        action: "escalate",
+        ...(task.agentKey === undefined ? {} : { targetKey: task.agentKey }),
+      },
+    });
+  };
+
   const detailsToggle = (
     <Button
       type="button"
@@ -444,6 +585,10 @@ export function HqPage({ roomId }: { roomId: string }) {
         setMobileStream(true);
       }}
       onOpenBranch={openTask}
+      onRetryTask={retryTask}
+      onReassignTask={(task, agentKey) => handleTaskAction(task, "reassign", agentKey)}
+      onEscalateTask={escalateTask}
+      onCancelTask={(task) => handleTaskAction(task, "cancel", undefined)}
       onRetract={(record) =>
         submitIntent({ type: "retractAction", recordId: record.id, at: Date.now() })
       }
@@ -520,6 +665,7 @@ export function HqPage({ roomId }: { roomId: string }) {
             }
             onRestartRoomSession={submitRestartRoomSession}
             onOpenTask={openTask}
+            onTaskAction={handleTaskAction}
             onOpenPanorama={() => void navigate({ to: "/hq/panorama" })}
             detailsToggle={detailsToggle}
             backToggle={backToggle}

@@ -313,6 +313,31 @@ describe("buildUserMessage", () => {
       buildUserMessage({ roomId: "group", body: "hi", mentions: [], now: NOW }).id,
     );
   });
+
+  it("files a dispatch row as kind task even without an @, while casual chat stays text", () => {
+    // The dispatch button's row must classify as a trigger with no mention at all (AC-25):
+    // the engine reads kind "task" and wakes the moderator without an @ in the body.
+    expect(
+      buildUserMessage({
+        roomId: "group",
+        body: "开始重构",
+        mentions: [],
+        now: NOW,
+        id: "m2",
+        dispatch: true,
+      }).kind,
+    ).toBe("task");
+    // Plain chat never becomes a trigger row and carries no forced mentions (AC-25).
+    const casual = buildUserMessage({
+      roomId: "group",
+      body: "开始重构",
+      mentions: [],
+      now: NOW,
+      id: "m3",
+    });
+    expect(casual.kind).toBe("text");
+    expect(casual.mentions).toEqual([]);
+  });
 });
 
 describe("seat presence", () => {

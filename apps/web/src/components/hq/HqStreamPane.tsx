@@ -19,8 +19,8 @@ import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { HqRoomAvatar } from "./HqAvatar";
-import { HqComposer } from "./HqComposer";
-import { HqMessageRow, HqThreadEntryRow } from "./HqMessageRow";
+import { HqComposer, type HqComposerSubmitOptions } from "./HqComposer";
+import { HqMessageRow, HqThreadEntryRow, type HqTaskCardActionHandler } from "./HqMessageRow";
 
 function healthDotClass(health: HqHealth): string {
   switch (health.kind) {
@@ -31,6 +31,21 @@ function healthDotClass(health: HqHealth): string {
     default:
       return "bg-muted-foreground/40";
   }
+}
+
+/**
+ * Preview for the steering bar: the row being replied to, named the same way
+ * reply rows name their parent ("author: body"). Unlike replyPreviewFor, which
+ * resolves a row's own replyToId, this reads the target row directly.
+ */
+function steerPreviewFor(row: HqMessageSetting, agents: readonly HqAgent[]): string {
+  const author =
+    row.authorKey === "user"
+      ? m(msg("You"))
+      : row.authorKey === "host" || row.authorKey === "system"
+        ? m(msg("Binturong"))
+        : (agents.find((agent) => agent.key === row.authorKey)?.shortName ?? row.authorKey);
+  return `${author}: ${row.body.slice(0, 80) || row.id}`;
 }
 
 export function HqStreamPane(props: {
@@ -49,14 +64,31 @@ export function HqStreamPane(props: {
   readonly attentionBanner: HqMessageSetting | undefined;
   readonly retractableIds: ReadonlySet<string>;
   readonly tasks: readonly HqTask[];
+  /** Card-level task actions; undefined hides the action row on task cards. */
+  readonly onTaskAction: HqTaskCardActionHandler | undefined;
+  /** Contacts eligible for the card's reassign picker (room members). */
+  readonly reassignCandidates: readonly HqAgent[] | undefined;
+  /** Contacts eligible for the card's add-to-room picker (not yet in the room). */
+  readonly addCandidates: readonly HqAgent[] | undefined;
   readonly replyPreviewFor: (row: HqMessageSetting) => string | undefined;
   readonly onMarkAttentionRead: (row: HqMessageSetting) => void;
   readonly onRetract: (row: HqMessageSetting) => void;
   readonly onResend: (row: HqMessageSetting) => void;
   readonly onOpenTask: (task: HqTask | undefined) => void;
+  /** Reply on a row: queues steering for the next round instead of plain chat. */
+  readonly onReply: ((row: HqMessageSetting) => void) | undefined;
+  /** The row being replied to; renders the steering bar above the composer. */
+  readonly replyTo: HqMessageSetting | undefined;
+  readonly onCancelReply: (() => void) | undefined;
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
-  readonly onSend: (text: string, mentions: readonly string[]) => void | Promise<void>;
+  readonly onSend: (
+    text: string,
+    mentions: readonly string[],
+    options?: HqComposerSubmitOptions,
+  ) => void | Promise<void>;
+  /** Defined in group rooms only: the explicit dispatch trigger button. */
+  readonly dispatchLabel: string | undefined;
   readonly sending: boolean;
   readonly sendError: string | undefined;
   readonly sendBlocked: boolean;
@@ -85,14 +117,21 @@ export function HqStreamPane(props: {
     attentionBanner,
     retractableIds,
     tasks,
+    onTaskAction,
+    reassignCandidates,
+    addCandidates,
     replyPreviewFor,
     onMarkAttentionRead,
     onRetract,
     onResend,
     onOpenTask,
+    onReply,
+    replyTo,
+    onCancelReply,
     draft,
     onDraftChange,
     onSend,
+    dispatchLabel,
     sending,
     sendError,
     sendBlocked,
@@ -281,6 +320,10 @@ export function HqStreamPane(props: {
                   onRetract={onRetract}
                   onMarkRead={onMarkAttentionRead}
                   onOpenTask={() => onOpenTask(taskForRow(item.row, tasks))}
+                  onTaskAction={onTaskAction}
+                  reassignCandidates={reassignCandidates}
+                  addCandidates={addCandidates}
+                  onReply={onReply}
                 />
               ) : (
                 <HqThreadEntryRow
@@ -305,6 +348,26 @@ export function HqStreamPane(props: {
       </div>
 
       <div className="shrink-0 border-t px-3 py-2">
+        {replyTo !== undefined ? (
+          <div
+            className="text-muted-foreground mb-1.5 flex items-center gap-2 px-1 text-xs"
+            data-hq-steer-bar
+          >
+            <span className="truncate">↩ {steerPreviewFor(replyTo, agents)}</span>
+            {onCancelReply ? (
+              <Button
+                type="button"
+                size="micro"
+                variant="ghost"
+                onClick={onCancelReply}
+                aria-label={m(msg("Cancel reply"))}
+                data-hq-steer-cancel
+              >
+                <T>Cancel reply</T>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <HqComposer
           agents={agents}
           value={draft}
@@ -314,6 +377,7 @@ export function HqStreamPane(props: {
           disabled={sendBlocked}
           placeholder={sendBlocked ? blockedPlaceholder : m(msg("Write a message"))}
           sendLabel={m(msg("Send"))}
+          dispatchLabel={dispatchLabel}
           submitError={sendError}
           aria-label={m(msg("Write a message"))}
         />

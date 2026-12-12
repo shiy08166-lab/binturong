@@ -956,7 +956,7 @@ Wave 10 ─ [19]
   - **scoped prompt**：
     - [unit] Given registry，When 组 prompt，Then 含目标+有界摘录+任务板+能力卡，经 message.dispatch queue_after_active。
 
-#### Step 12 — 看门狗 + 兜底 + 有界恢复（M4，KD8）
+#### Step 12 — 看门狗 + 兜底 + 有界恢复（M4，KD8） [DONE]
 
 - **目标**：主持人 stuck 检测 + 兜底卡；子任务失败有界重试→改派→升级；规则引擎仅兜底。
 - **产出**：`moderator.ts` 扩展（+`moderator-stuck`）+ `moderator.test.ts`；**看门狗 = C2（HqModeratorReactor）内的专用计时臂（决定，修复 judge gap 4 原"C2 内或独立"悬置）**。理由：看门狗键 off 的 run 事件正是 reactor 已订阅的同一域事件流，且共享 per-seat 义务/进展状态；独立服务会重复订阅 + 重复 seat-progress 跟踪。规则引擎兜底（moderator.ts `moderator-stuck`）仍独立（R10：规则引擎仅兜底不主动协调）。
@@ -1068,7 +1068,7 @@ Wave 10 ─ [19]
 
 ### Web UX（Web 用户故事）
 
-#### Step 14 — Web 触发/steering/动作（M8）
+#### Step 14 — Web 触发/steering/动作（M8） [DONE]
 
 - **目标**：直聊自动、群聊@/派活、改派/加人/取消、steering、waiting_approval 响应；openTask 核验。
 - **产出**：`HqPage.tsx`、`chat.ts` 触发相关（`parseMentions`:114/触发函数）、intent 发送；浏览器测试 **`apps/web/src/components/hq/HqPage.browser.test.tsx`**（vite browser playwright，setup=`apps/web/test/browserSetup.ts`）。
@@ -1166,7 +1166,7 @@ Wave 10 ─ [19]
     - [unit] Given 镜像+本地流交错，When toHqTimeline/hqRoomHealth，Then 不重复计数。
     - [unit] Given registry upsert 新字段（attempt/retryOf/dependsOn/dispatchOrigin），When 默认+upsert，Then 旧行缺省兼容、新行携带。
 
-#### Step 16 — Web 详情树 + 两层 UX（M13）
+#### Step 16 — Web 详情树 + 两层 UX（M13） [DONE]
 
 - **目标**：依赖树 + attempt + 改派/重试/升级动作 + 两层 UX 文案 + 归档检索。
 - **产出**：`HqDetailsPane` + 相关 props；浏览器测试 **`apps/web/src/components/hq/HqDetailsPane.browser.test.tsx`**（vite browser playwright，setup=`apps/web/test/browserSetup.ts`）。
@@ -1436,7 +1436,7 @@ Wave 10 ─ [19]
 ## 用户决策记录（2026-12-08，实施前已定）
 
 - **执行模型**：实现/评审子代理用 `mimo-v2.6pro`（provider：Xiaomi MiMo token plan（China））。若某步需要用户批复而未及时批复 → 停下等待，不自行推进。
-- **主持人（moderator）大脑**：临时使用 `K3.1-pro`（provider：kimi）。实施 Step 11 前必须先确认它在 Binturong 中对应的 provider 实例与准确模型 id。
+- **主持人（moderator）大脑**：临时使用 `K3.1-pro`（provider：kimi）。已确认（2026-12-13，用户核对 ~/.binturong/caches/dsh.json）：provider 实例 id = `cc-switch-kimi-for-coding`（显示名 "Kimi For Coding"），模型 id = `k3.1-pro`（另有 `k3.1-pro-highspeed` 变体可选）；Step 18 E2E 主持人轮次按此配置。
 - **Playwright**：批准安装 chromium（走 npmmirror），用于 Step 5 / Step 18 的浏览器测试。
 - **派活白名单**：4 个内置 agent（dsh / claude / opencode / codex）全部放开。
 - **自治边界**：重试上限 2、看门狗 120s、刷屏静音 10 分钟、每房间 2000 条归档 —— 本轮**先写死为常量**（用户决定），后续再抬成配置；归档目录 `~/.binturong/hq-archive/`。

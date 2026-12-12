@@ -59,17 +59,23 @@ const tasks: readonly HqTaskSetting[] = [
 ];
 
 /** Renders one row and returns its wrapper element in the live document. */
-async function renderRow(props: Parameters<typeof HqMessageRow>[0]): Promise<HTMLElement> {
+async function renderRow(props: Partial<Parameters<typeof HqMessageRow>[0]>): Promise<HTMLElement> {
+  const { row } = props;
+  if (row === undefined) throw new Error("renderRow requires a row");
   const screen = await render(
     <HqMessageRow
-      row={props.row}
-      agents={props.agents}
+      row={row}
+      agents={props.agents ?? []}
       task={props.task}
       tasks={props.tasks}
+      reassignCandidates={props.reassignCandidates}
+      addCandidates={props.addCandidates}
       replyPreview={props.replyPreview}
       retractable={props.retractable}
       onResend={props.onResend}
       onOpenTask={props.onOpenTask}
+      onReply={props.onReply}
+      onTaskAction={props.onTaskAction}
       onRetract={props.onRetract}
       onMarkRead={props.onMarkRead}
     />,
@@ -152,6 +158,7 @@ it("renders a task card with retry meta and opens the task from the button", asy
     row: row({ id: "m1", authorKey: "claude", kind: "task", body: "Ship it" }),
     agents,
     task: {
+      id: "t1",
       status: "running",
       attempt: 2,
       retryOf: "t0",

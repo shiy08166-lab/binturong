@@ -1,7 +1,7 @@
 import { GitBranch } from "lucide-react";
 import { msg, T, Var } from "gt-react";
 import { m } from "../../i18n/messages";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { HqMessageSetting, HqTaskSetting } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -11,10 +11,35 @@ import type { HqAgent } from "../../hq/registry";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { T3AppIcon } from "../T3AppIcon";
 import { HqAgentAvatar } from "./HqAvatar";
 
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** Task fields the card renders and its action buttons act on. */
+export type HqTaskCardTask = Pick<
+  HqTaskSetting,
+  | "id"
+  | "agentKey"
+  | "status"
+  | "branch"
+  | "providerRef"
+  | "worktreePath"
+  | "attempt"
+  | "retryOf"
+  | "dependsOn"
+  | "dispatchOrigin"
+>;
+
+/** One card-level task action the user can file from the message row. */
+export type HqTaskCardAction = "cancel" | "approve" | "reassign" | "add";
+
+export type HqTaskCardActionHandler = (
+  task: HqTaskCardTask,
+  action: HqTaskCardAction,
+  agentKey?: string,
+) => void;
 
 export function hqRowTime(createdAt: number): string {
   return TIME_FORMAT.format(new Date(createdAt));
@@ -79,18 +104,20 @@ function hqTaskRefLabel(id: string, tasks: readonly HqTaskSetting[] | undefined)
 
 /** Retry chain and dispatch-origin context of a task row, rendered under the card body. */
 function HqTaskMeta(props: {
-  readonly task: Pick<HqTaskSetting, "attempt" | "retryOf" | "dependsOn" | "dispatchOrigin">;
+  readonly task: HqTaskCardTask;
   readonly tasks: readonly HqTaskSetting[] | undefined;
 }) {
   const { task, tasks } = props;
   const attempt = task.attempt ?? 1;
   const retryLabel = task.retryOf === undefined ? undefined : hqTaskRefLabel(task.retryOf, tasks);
   const dependsOn = task.dependsOn ?? [];
+  const worktreeLabel = task.worktreePath?.replaceAll("\\", "/").split("/").at(-1);
   if (
     attempt <= 1 &&
     retryLabel === undefined &&
     dependsOn.length === 0 &&
-    task.dispatchOrigin === undefined
+    task.dispatchOrigin === undefined &&
+    worktreeLabel === undefined
   ) {
     return null;
   }
@@ -124,6 +151,138 @@ function HqTaskMeta(props: {
           </T>
         </span>
       ) : null}
+      {worktreeLabel !== undefined ? (
+        <Tooltip>
+          <TooltipTrigger render={<span data-hq-task-worktree={task.worktreePath} />}>
+            <T>
+              worktree <Var>{worktreeLabel}</Var>
+            </T>
+          </TooltipTrigger>
+          <TooltipPopup side="top">{task.worktreePath}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
+}
+
+/** Statuses from which the user can still cancel the branch. */
+const CANCELLABLE_STATUSES: readonly HqTaskSetting["status"][] = [
+  "proposed",
+  "approved",
+  "running",
+  "waiting_approval",
+  "blocked",
+];
+/** Statuses where a reassign swaps the assignee without killing the branch. */
+const SWAPPABLE_STATUSES: readonly HqTaskSetting["status"][] = ["proposed", "approved", "running"];
+
+/**
+ * Card-level task actions (AC-06/AC-23): cancel an active branch, resume a waiting
+ * approval, or reassign — a running branch is cancelled by the intent handler and
+ * retried as a new task on the new contact's own thread.
+ */
+function HqTaskActions(props: {
+  readonly task: HqTaskCardTask;
+  readonly onTaskAction: HqTaskCardActionHandler;
+  readonly reassignCandidates: readonly HqAgent[];
+  readonly addCandidates: readonly HqAgent[];
+}) {
+  const { task, onTaskAction, reassignCandidates, addCandidates } = props;
+  const [picking, setPicking] = useState<"reassign" | "add" | null>(null);
+  const cancellable = CANCELLABLE_STATUSES.includes(task.status);
+  const resumeWaiting = task.status === "waiting_approval";
+  const swappable = SWAPPABLE_STATUSES.includes(task.status);
+  const reassignKeys = reassignCandidates.filter((agent) => agent.key !== task.agentKey);
+  if (
+    !cancellable &&
+    !resumeWaiting &&
+    !(swappable && reassignKeys.length > 0) &&
+    addCandidates.length === 0
+  ) {
+    return null;
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1" data-hq-task-actions>
+      {resumeWaiting ? (
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          onClick={() => onTaskAction(task, "approve")}
+          data-hq-task-approve
+        >
+          <T>Resume</T>
+        </Button>
+      ) : null}
+      {cancellable ? (
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          onClick={() => onTaskAction(task, "cancel")}
+          data-hq-task-cancel
+        >
+          <T>Cancel</T>
+        </Button>
+      ) : null}
+      {swappable && reassignKeys.length > 0 ? (
+        picking === "reassign" ? (
+          reassignKeys.map((agent) => (
+            <Button
+              key={agent.key}
+              type="button"
+              size="compact"
+              variant="ghost"
+              onClick={() => {
+                onTaskAction(task, "reassign", agent.key);
+                setPicking(null);
+              }}
+              data-hq-task-reassign-option={agent.key}
+            >
+              {agent.name}
+            </Button>
+          ))
+        ) : (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            onClick={() => setPicking("reassign")}
+            data-hq-task-reassign-toggle
+          >
+            <T>Reassign</T>
+          </Button>
+        )
+      ) : null}
+      {addCandidates.length > 0 ? (
+        picking === "add" ? (
+          addCandidates.map((agent) => (
+            <Button
+              key={agent.key}
+              type="button"
+              size="compact"
+              variant="ghost"
+              onClick={() => {
+                onTaskAction(task, "add", agent.key);
+                setPicking(null);
+              }}
+              data-hq-task-add-option={agent.key}
+            >
+              {agent.name}
+            </Button>
+          ))
+        ) : (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            onClick={() => setPicking("add")}
+            data-hq-task-add-toggle
+          >
+            <T>Add contact</T>
+          </Button>
+        )
+      ) : null}
     </div>
   );
 }
@@ -131,30 +290,38 @@ function HqTaskMeta(props: {
 export function HqMessageRow(props: {
   readonly row: HqMessageSetting;
   readonly agents: readonly HqAgent[];
-  readonly task:
-    | Pick<
-        HqTaskSetting,
-        | "status"
-        | "branch"
-        | "providerRef"
-        | "worktreePath"
-        | "attempt"
-        | "retryOf"
-        | "dependsOn"
-        | "dispatchOrigin"
-      >
-    | undefined;
+  readonly task: HqTaskCardTask | undefined;
   /** The room's tasks, so retry/dependency ids can render as titles. */
   readonly tasks: readonly HqTaskSetting[] | undefined;
+  /** Contacts eligible for the card's reassign picker (room members). */
+  readonly reassignCandidates: readonly HqAgent[] | undefined;
+  /** Contacts eligible for the card's add-to-room picker (not yet in the room). */
+  readonly addCandidates: readonly HqAgent[] | undefined;
   readonly replyPreview: string | undefined;
   readonly retractable: boolean | undefined;
+  /** Offered on other participants' rows: reply to steer the ongoing work. */
+  readonly onReply: ((row: HqMessageSetting) => void) | undefined;
   readonly onResend: ((row: HqMessageSetting) => void) | undefined;
   readonly onOpenTask: (() => void) | undefined;
+  readonly onTaskAction: HqTaskCardActionHandler | undefined;
   readonly onRetract: ((row: HqMessageSetting) => void) | undefined;
   readonly onMarkRead: ((row: HqMessageSetting) => void) | undefined;
 }) {
-  const { row, agents, task, tasks, replyPreview, retractable, onResend, onOpenTask, onRetract } =
-    props;
+  const {
+    row,
+    agents,
+    task,
+    tasks,
+    reassignCandidates,
+    addCandidates,
+    replyPreview,
+    retractable,
+    onReply,
+    onResend,
+    onOpenTask,
+    onTaskAction,
+    onRetract,
+  } = props;
   const own = row.authorKey === HQ_USER_KEY;
   const agent = agents.find((candidate) => candidate.key === row.authorKey);
   const mentionsUser = row.mentions.includes(HQ_USER_KEY);
@@ -264,6 +431,14 @@ export function HqMessageRow(props: {
                 </Button>
               ) : null}
             </div>
+            {task && onTaskAction ? (
+              <HqTaskActions
+                task={task}
+                onTaskAction={onTaskAction}
+                reassignCandidates={reassignCandidates ?? []}
+                addCandidates={addCandidates ?? []}
+              />
+            ) : null}
           </div>
         ) : row.kind === "activity" ? (
           <div
@@ -307,6 +482,17 @@ export function HqMessageRow(props: {
               data-hq-retract
             >
               <T>Undo</T>
+            </Button>
+          ) : null}
+          {onReply !== undefined && !own && !isSystem ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="ghost"
+              onClick={() => onReply(row)}
+              data-hq-reply
+            >
+              <T>Reply</T>
             </Button>
           ) : null}
         </div>

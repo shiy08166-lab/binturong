@@ -126,6 +126,13 @@ describe("HqStreamPane header", () => {
           onRetract={() => undefined}
           onResend={() => undefined}
           onOpenTask={() => undefined}
+          onTaskAction={undefined}
+          reassignCandidates={undefined}
+          addCandidates={undefined}
+          onReply={undefined}
+          replyTo={undefined}
+          onCancelReply={undefined}
+          dispatchLabel={undefined}
           draft=""
           onDraftChange={() => undefined}
           onSend={() => undefined}

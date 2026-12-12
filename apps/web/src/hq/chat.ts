@@ -165,13 +165,19 @@ export function buildUserMessage(input: {
   readonly now?: number;
   readonly id?: string;
   readonly replyToId?: string;
+  /**
+   * The group room's explicit dispatch button: files the row as kind "task" so the
+   * moderator classifies it as a trigger even when the text carries no @. Casual chat
+   * (no @, no button) stays kind "text" and never wakes a seat.
+   */
+  readonly dispatch?: boolean;
 }): HqMessageSetting {
   const mentions = [...input.mentions];
   return {
     id: input.id ?? randomUUID(),
     roomId: input.roomId,
     authorKey: HQ_USER_KEY,
-    kind: mentions.length > 0 ? "mention" : "text",
+    kind: input.dispatch === true ? "task" : mentions.length > 0 ? "mention" : "text",
     body: input.body.trim(),
     mentions,
     createdAt: input.now ?? Date.now(),

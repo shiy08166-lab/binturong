@@ -1,4 +1,4 @@
-import { Send } from "lucide-react";
+import { Send, Zap } from "lucide-react";
 import { msg } from "gt-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { m } from "../../i18n/messages";
@@ -12,20 +12,41 @@ import { HqAgentAvatar } from "./HqAvatar";
 
 const MAX_HEIGHT_PX = 144;
 
+/** Options the composer attaches to a submit: only the dispatch button sets anything. */
+export interface HqComposerSubmitOptions {
+  readonly dispatch?: boolean;
+}
+
 export function HqComposer(props: {
   readonly agents: readonly HqAgent[];
   readonly value: string;
   readonly onChange: (next: string) => void;
-  readonly onSubmit: (text: string, mentions: readonly string[]) => void | Promise<void>;
+  readonly onSubmit: (
+    text: string,
+    mentions: readonly string[],
+    options?: HqComposerSubmitOptions,
+  ) => void | Promise<void>;
   readonly busy?: boolean;
   readonly disabled?: boolean;
   readonly placeholder: string | undefined;
   readonly sendLabel: string;
+  /** Defined in group rooms only: renders the explicit dispatch trigger button. */
+  readonly dispatchLabel: string | undefined;
   readonly submitError: string | undefined;
   readonly "aria-label": string | undefined;
 }) {
-  const { agents, value, onChange, onSubmit, busy, disabled, placeholder, sendLabel, submitError } =
-    props;
+  const {
+    agents,
+    value,
+    onChange,
+    onSubmit,
+    busy,
+    disabled,
+    placeholder,
+    sendLabel,
+    dispatchLabel,
+    submitError,
+  } = props;
   const textareaLabel = props["aria-label"];
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [caret, setCaret] = useState(0);
@@ -64,11 +85,11 @@ export function HqComposer(props: {
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(nextCaret, nextCaret));
   };
 
-  const submit = () => {
+  const submit = (options?: HqComposerSubmitOptions) => {
     const text = value.trim();
     if (text.length === 0 || busy || disabled) return;
     const mentions = parseMentions(text, agents);
-    const result = onSubmit(text, mentions);
+    const result = onSubmit(text, mentions, options);
     setPopupOpen(false);
     if (result instanceof Promise) void result.catch(() => undefined);
   };
@@ -162,13 +183,28 @@ export function HqComposer(props: {
           type="button"
           size="icon"
           className="shrink-0"
-          onClick={submit}
+          onClick={() => submit()}
           disabled={disabled || busy || value.trim().length === 0}
           aria-label={sendLabel}
           data-hq-send
         >
           <Send />
         </Button>
+        {dispatchLabel !== undefined ? (
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            className="shrink-0"
+            onClick={() => submit({ dispatch: true })}
+            disabled={disabled || busy || value.trim().length === 0}
+            aria-label={dispatchLabel}
+            title={dispatchLabel}
+            data-hq-dispatch
+          >
+            <Zap />
+          </Button>
+        ) : null}
       </div>
     </div>
   );
