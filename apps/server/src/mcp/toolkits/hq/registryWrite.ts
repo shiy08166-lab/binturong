@@ -6,12 +6,14 @@ import {
   type HqTaskSetting,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Settings from "../../../serverSettings.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { archiveBeyondCap } from "./messageArchive.ts";
+import { HqRegistryEvents } from "./registryEvents.ts";
 
 /**
  * The single HQ registry write path (KD7): handlers and reactors both persist here, so appends,
@@ -149,6 +151,21 @@ export const persistRegistryChange: <
       yield* settings
         .updateSettings({ hqRegistry: updated })
         .pipe(Effect.catchTags({ ServerSettingsError: () => Effect.fail(settingsError()) }));
+      // Step 11: fan the appended rows out to in-process listeners (the agentic moderator
+      // reactor). Optional on purpose — runtimes without the events layer stay silent, and
+      // publish failures never fail the write that already persisted.
+      yield* Effect.serviceOption(HqRegistryEvents).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (events) =>
+              Effect.forEach(plan.rows, (row) => events.publish({ type: "message", row }), {
+                discard: true,
+              }),
+          }),
+        ),
+        Effect.ignore,
+      );
       return yield* plan.finish(updated);
     }),
   );

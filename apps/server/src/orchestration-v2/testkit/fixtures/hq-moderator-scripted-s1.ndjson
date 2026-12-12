@@ -1,0 +1,7 @@
+# HqModeratorReactor scripted seat — scenario S1 (AC-13).
+# The seat runs REAL HQ handlers (t3_hq_task_create / t3_hq_dispatch / t3_hq_post);
+# no live model call and no fixture step may author a user row.
+{"phase":"trigger","tool":"t3_hq_task_create","args":{"roomId":"g1","title":"Ship the release notes","agentKey":"mod"}}
+{"phase":"trigger","tool":"t3_hq_dispatch","args":{"taskId":"$taskId"}}
+{"phase":"trigger","tool":"t3_hq_post","args":{"roomId":"g1","body":"Dispatched the release-notes task to mod; progress follows."}}
+{"phase":"synthesis","tool":"t3_hq_post","args":{"roomId":"g1","body":"Release notes synthesis: mod completed the task. Overall: the room goal is complete."}}

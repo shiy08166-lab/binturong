@@ -90,6 +90,12 @@ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrid
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as HqMirrorBridge from "./mcp/toolkits/hq/HqMirrorBridge.ts";
+import * as HqDispatch from "./mcp/toolkits/hq/dispatch.ts";
+import {
+  HqModeratorReactor,
+  layer as HqModeratorReactorLayer,
+} from "./orchestration-v2/HqModeratorReactor.ts";
+import { layer as hqRegistryEventsLayer } from "./mcp/toolkits/hq/registryEvents.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -734,6 +740,24 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(HqMirrorBridge.layer)),
+  // Step 11: the agentic moderator reactor consumes the same registry-write bus the
+  // locked write path publishes to (shared memoized `hqRegistryEventsLayer` below).
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqModeratorReactor;
+      yield* service.start();
+    }),
+  ).pipe(
+    Layer.provide(HqModeratorReactorLayer),
+    // AC-24 direct tasks go through HqDispatch, which resolves provider adapters from
+    // the registry; scope the registry to this block so the residual does not leak.
+    Layer.provide(
+      HqDispatch.layer.pipe(
+        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      ),
+    ),
+    Layer.provide(RuntimeLayer.layerProjectService),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -741,6 +765,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
+  // The HQ registry-write bus: one memoized instance shared by the locked write path
+  // (publishes appended rows) and the Step 11 moderator reactor (consumes them).
+  Layer.provideMerge(hqRegistryEventsLayer),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretCheck.layer),

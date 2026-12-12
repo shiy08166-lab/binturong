@@ -1,4 +1,5 @@
 import {
+  HQ_MIRROR_ROW_PREFIX,
   HQ_MUTE_WINDOW_MS,
   hqRegistryAppendMessage,
   hqRegistrySetTaskStatus,
@@ -39,9 +40,6 @@ interface MirrorParticipant {
   readonly agentKey: string;
   readonly taskId?: string;
 }
-
-/** Row ids are deterministic, so repeated events merge into one row instead of stacking. */
-const MIRROR_ROW_PREFIX = "hq-mirror:";
 
 const MIRROR_BODY_LIMIT = 400;
 
@@ -130,7 +128,7 @@ const mirrorDraftFor = (
         type: "append",
         row: mirrorRow(
           {
-            id: `${MIRROR_ROW_PREFIX}msg:${String(threadId)}:${message.id}`,
+            id: `${HQ_MIRROR_ROW_PREFIX}msg:${String(threadId)}:${message.id}`,
             roomId: participant.roomId,
             kind: "text",
             body: truncate(message.text),
@@ -151,7 +149,7 @@ const mirrorDraftFor = (
         type: "upsert",
         row: mirrorRow(
           {
-            id: `${MIRROR_ROW_PREFIX}item:${String(threadId)}:${item.id}`,
+            id: `${HQ_MIRROR_ROW_PREFIX}item:${String(threadId)}:${item.id}`,
             roomId: participant.roomId,
             kind: "activity",
             body,
@@ -179,7 +177,7 @@ const mirrorDraftFor = (
         at: nowMs,
         row: mirrorRow(
           {
-            id: `${MIRROR_ROW_PREFIX}run:${String(threadId)}:${run.id}:${run.status}`,
+            id: `${HQ_MIRROR_ROW_PREFIX}run:${String(threadId)}:${run.id}:${run.status}`,
             roomId: participant.roomId,
             kind: "task",
             body: `run ${run.status}`,
@@ -198,7 +196,7 @@ const mirrorDraftFor = (
         type: "upsert",
         row: mirrorRow(
           {
-            id: `${MIRROR_ROW_PREFIX}approval:${String(threadId)}:${request.id}`,
+            id: `${HQ_MIRROR_ROW_PREFIX}approval:${String(threadId)}:${request.id}`,
             roomId: participant.roomId,
             kind: "activity",
             body: `waiting approval: ${request.kind}${pending ? "" : ` (${request.status})`}`,
@@ -216,7 +214,7 @@ const mirrorDraftFor = (
         type: "upsert",
         row: mirrorRow(
           {
-            id: `${MIRROR_ROW_PREFIX}detached:${String(threadId)}:${detached.providerSessionId}`,
+            id: `${HQ_MIRROR_ROW_PREFIX}detached:${String(threadId)}:${detached.providerSessionId}`,
             roomId: participant.roomId,
             kind: "system",
             body: `session detached${detached.reason === undefined ? "" : `: ${truncate(detached.reason, 160)}`}`,
@@ -271,7 +269,7 @@ const applyMirrorDraft = (
     const window = Math.floor(nowMs / HQ_MUTE_WINDOW_MS);
     return upsertMirrorRow(registry, {
       ...draft.row,
-      id: `${MIRROR_ROW_PREFIX}muted:${draft.row.roomId}:${draft.row.authorKey}:${window}`,
+      id: `${HQ_MIRROR_ROW_PREFIX}muted:${draft.row.roomId}:${draft.row.authorKey}:${window}`,
       kind: "activity",
       body: `muted: ${draft.row.authorKey} activity folded`,
       attention: false,

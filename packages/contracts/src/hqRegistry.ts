@@ -277,6 +277,14 @@ export const HqModeratorAction = Schema.Literals([
 export type HqModeratorAction = typeof HqModeratorAction.Type;
 
 /**
+ * Deterministic row-id prefix of the one-way mirror bridge (apps/server HqMirrorBridge).
+ * Mirror rows carry `${HQ_MIRROR_ROW_PREFIX}${kind}:${threadId}:${sourceId}` shaped ids so
+ * the web can match a mirrored ledger row back to the exact engine message or run it was
+ * minted from without re-parsing bodies. Shared here so the two sides cannot drift.
+ */
+export const HQ_MIRROR_ROW_PREFIX = "hq-mirror:";
+
+/**
  * One row of a room's message log. The log is the source of truth for what was said
  * in a room: threads execute, the log remembers. `authorKey` is "user", a contact
  * key, "host" (Binturong's own seat) or "system" for records nobody typed.
