@@ -8,6 +8,7 @@ import {
   type HqMessageSetting,
   type HqRegistry,
   type HqRoomSetting,
+  type HqTaskSetting,
 } from "@t3tools/contracts";
 
 /**
@@ -40,6 +41,20 @@ export type HqModeratorInput =
       readonly taskId: string;
       /** 1 for the first failure, counted up per retry. */
       readonly attempt: number;
+      /**
+       * Contacts the caller deems able to take the task over (C5: capable group
+       * members other than the failed assignee). Empty or omitted means nobody.
+       */
+      readonly reassignableKeys?: ReadonlyArray<string>;
+    }
+  | {
+      readonly roomId: string;
+      readonly event: "moderator-stuck";
+      readonly moderatorKey: string;
+      /** How long the pending coordination round made no progress. */
+      readonly stuckMs: number;
+      /** "timeout" is the silent deadline; "failed" is the engine's explicit failure. */
+      readonly reason: "timeout" | "failed";
     }
   | {
       readonly roomId: string;
@@ -69,6 +84,24 @@ export const hqRoomCanPost = (room: HqRoomSetting, agentKey: string): boolean =>
   if (room.kind === "direct") return room.agentKey === agentKey;
   const role = hqRoomRole(room, agentKey);
   return role === "owner" || role === "member";
+};
+
+/**
+ * Contacts that may take a failed task over (C5): members of the task's group
+ * room other than the assignee that declare at least one capability. Pure
+ * registry data; live providers are re-checked when a dispatch actually happens.
+ */
+export const hqTaskReassignableKeys = (registry: HqRegistry, task: HqTaskSetting): string[] => {
+  const room = registry.rooms.find((candidate) => candidate.id === task.roomId);
+  if (room === undefined || room.kind !== "group") return [];
+  return registry.agents
+    .filter(
+      (agent) =>
+        agent.key !== task.agentKey &&
+        (agent.capabilityTags?.length ?? 0) > 0 &&
+        room.memberKeys.includes(agent.key),
+    )
+    .map((agent) => agent.key);
 };
 
 /**
@@ -187,6 +220,27 @@ export const runModerator = (
     }
     case "task-failed": {
       const retrying = input.attempt <= HQ_TASK_RETRY_LIMIT;
+      // After exactly two retries, one capable contact gets the task (AC-06);
+      // every later failure escalates — the retry chain never grows past two.
+      const reassigning =
+        !retrying &&
+        input.attempt === HQ_TASK_RETRY_LIMIT + 1 &&
+        (input.reassignableKeys?.length ?? 0) > 0;
+      const reassignKey = reassigning
+        ? input.reassignableKeys?.find((key) => registry.agents.some((agent) => agent.key === key))
+        : undefined;
+      if (reassignKey !== undefined) {
+        return withRecord(
+          registry,
+          systemRecord(
+            room,
+            now,
+            options.recordId ?? `mod-reassign-${input.taskId}-${input.attempt}`,
+            `Task ${input.taskId} failed ${input.attempt} times; reassigning to ${agentName(registry, reassignKey)}.`,
+            { action: "assign", targetKey: reassignKey },
+          ),
+        );
+      }
       const id =
         options.recordId ??
         `mod-${retrying ? "retry" : "escalate"}-${input.taskId}-${input.attempt}`;
@@ -211,6 +265,23 @@ export const runModerator = (
           `Task ${input.taskId} failed ${input.attempt} times; the user is asked to decide how to continue.`,
           { action: "escalate", attention: true },
         ),
+      );
+    }
+    case "moderator-stuck": {
+      // KD8: the watchdog only asks the user; it never writes tasks or seats itself.
+      const seconds = Math.max(1, Math.round(input.stuckMs / 1000));
+      const body =
+        (input.reason === "failed"
+          ? `Moderator ${agentName(registry, input.moderatorKey)}'s coordination run failed.`
+          : `Moderator ${agentName(registry, input.moderatorKey)} made no coordination progress for ${seconds}s.`) +
+        " Actions: retry the moderator round, swap the moderator for another member, or take over manually.";
+      return withRecord(
+        registry,
+        systemRecord(room, now, options.recordId ?? `mod-stuck-${now}`, body, {
+          action: "fallback",
+          attention: true,
+          targetKey: input.moderatorKey,
+        }),
       );
     }
     case "moderator-offline": {

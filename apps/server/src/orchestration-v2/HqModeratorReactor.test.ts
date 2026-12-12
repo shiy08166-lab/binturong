@@ -26,6 +26,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
+import * as TestClock from "effect/testing/TestClock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -1128,6 +1129,129 @@ describe("HqModeratorReactor", () => {
       expect((harness.registry().messages ?? []).every((row) => row.authorKey !== "user")).toBe(
         true,
       );
+    }),
+  );
+});
+
+describe("HqModeratorReactor watchdog (KD8)", () => {
+  const seatRunEvent = (
+    type: "run.created" | "run.updated",
+    status?: "running" | "completed" | "failed",
+    runId = "run-seat-1",
+  ) => ({
+    type,
+    threadId: seatThreadId,
+    payload: {
+      id: runId,
+      threadId: seatThreadId,
+      ...(status === undefined ? {} : { status }),
+      providerSessionId: "session-seat",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  });
+
+  const stuckCards = (harness: ReturnType<typeof makeHarness>) =>
+    (harness.registry().messages ?? []).filter((row) => row.id.startsWith("mod-stuck:"));
+
+  it.effect("fires exactly one fallback card at the watchdog deadline", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* runDomainEvents(harness, [triggerRow()]);
+      expect(harness.seatRounds).toHaveLength(1);
+      expect(stuckCards(harness)).toHaveLength(0);
+      // One tick before the 120s deadline nothing may fire (boundary).
+      yield* TestClock.adjust("119 seconds");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      yield* TestClock.adjust("1 second");
+      yield* drain;
+      const cards = stuckCards(harness);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]?.id).toBe("mod-stuck:row-1");
+      expect(cards[0]?.authorKey).toBe("mod");
+      expect(cards[0]?.attention).toBe(true);
+      expect(cards[0]?.body).toContain("made no coordination progress for 120s.");
+      expect(cards[0]?.body).toContain("retry the moderator round");
+      // The arm is consumed: later ticks never duplicate the card.
+      yield* TestClock.adjust("10 minutes");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("slides the deadline when the seat run reports progress", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* TestClock.adjust("119 seconds");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      // Progress at t=119s re-arms the deadline 120s into the future.
+      yield* harness.publishDomainEvent(seatRunEvent("run.created", "running"));
+      yield* drain;
+      yield* TestClock.adjust("119 seconds");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      yield* TestClock.adjust("2 seconds");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a completed seat run settles its watchdog arms", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* harness.publishDomainEvent(seatRunEvent("run.updated", "completed"));
+      yield* drain;
+      yield* TestClock.adjust("10 minutes");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      expect(harness.seatRounds).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a failed seat run escalates immediately without waiting for the deadline", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* harness.publishDomainEvent(seatRunEvent("run.updated", "failed"));
+      yield* drain;
+      const cards = stuckCards(harness);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]?.id).toBe("mod-stuck:row-1");
+      expect(cards[0]?.attention).toBe(true);
+      expect(cards[0]?.body).toContain("'s coordination run failed.");
+    }),
+  );
+
+  it.effect("honors a moderator watchdogMs override", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        registry: registryWith({ moderator: { agentKey: "mod", watchdogMs: 5_000 } }),
+      });
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* TestClock.adjust("4 seconds");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      yield* TestClock.adjust("1 second");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not arm a watchdog when the trigger round fails to dispatch", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ seatProvisioned: true, failRoundDispatch: true });
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* TestClock.adjust("10 minutes");
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      const incidents = (harness.registry().messages ?? []).filter((row) =>
+        row.id.startsWith("hq-mod-incident:"),
+      );
+      expect(incidents).toHaveLength(1);
     }),
   );
 });

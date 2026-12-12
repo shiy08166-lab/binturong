@@ -5,6 +5,7 @@ import {
   HQ_TASK_RETRY_LIMIT,
   appendModeratorRecord,
   hqRoomCanPost,
+  hqTaskReassignableKeys,
   runModerator,
 } from "./moderator.ts";
 
@@ -343,6 +344,202 @@ it("task-failed retries twice, then escalates to the user", () => {
   expect(third.records[0]?.body).toBe(
     "Task tk-1 failed 3 times; the user is asked to decide how to continue.",
   );
+});
+
+it("task-failed reassigns to one capable contact exactly at the retry limit", () => {
+  const reassign = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "task-failed",
+      taskId: "tk-1",
+      attempt: HQ_TASK_RETRY_LIMIT + 1,
+      reassignableKeys: ["claude"],
+    },
+    NOW,
+  );
+  expect(reassign.records[0]).toEqual({
+    id: "mod-reassign-tk-1-3",
+    roomId: "g1",
+    authorKey: "dsh",
+    kind: "system",
+    body: "Task tk-1 failed 3 times; reassigning to Claude Code.",
+    mentions: [],
+    createdAt: NOW,
+    delivery: "sent",
+    attention: false,
+    action: "assign",
+    targetKey: "claude",
+  });
+
+  // No candidate, or a candidate missing from the registry, still escalates.
+  const none = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "task-failed",
+      taskId: "tk-1",
+      attempt: HQ_TASK_RETRY_LIMIT + 1,
+      reassignableKeys: [],
+    },
+    NOW,
+  );
+  expect(none.records[0]).toMatchObject({ id: "mod-escalate-tk-1-3", action: "escalate" });
+
+  const ghost = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "task-failed",
+      taskId: "tk-1",
+      attempt: HQ_TASK_RETRY_LIMIT + 1,
+      reassignableKeys: ["ghost"],
+    },
+    NOW,
+  );
+  expect(ghost.records[0]).toMatchObject({ id: "mod-escalate-tk-1-3", action: "escalate" });
+
+  // The retry chain never grows past two: a fourth failure escalates even with candidates.
+  const fourth = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "task-failed",
+      taskId: "tk-1",
+      attempt: 4,
+      reassignableKeys: ["claude"],
+    },
+    NOW,
+  );
+  expect(fourth.records[0]).toMatchObject({ id: "mod-escalate-tk-1-4", action: "escalate" });
+});
+
+it("moderator-stuck asks the user with one fallback card (KD8)", () => {
+  const timeout = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "moderator-stuck",
+      moderatorKey: "dsh",
+      stuckMs: 120_000,
+      reason: "timeout",
+    },
+    NOW,
+  );
+  expect(timeout.records[0]).toEqual({
+    id: `mod-stuck-${NOW}`,
+    roomId: "g1",
+    authorKey: "dsh",
+    kind: "system",
+    body:
+      "Moderator DeepSeek Harness made no coordination progress for 120s. " +
+      "Actions: retry the moderator round, swap the moderator for another member, or take over manually.",
+    mentions: [],
+    createdAt: NOW,
+    delivery: "sent",
+    attention: true,
+    action: "fallback",
+    targetKey: "dsh",
+  });
+
+  const failed = runModerator(
+    registry,
+    {
+      roomId: "g1",
+      event: "moderator-stuck",
+      moderatorKey: "claude",
+      stuckMs: 500,
+      reason: "failed",
+    },
+    NOW,
+  );
+  expect(failed.records[0]?.body).toBe(
+    "Moderator Claude Code's coordination run failed. " +
+      "Actions: retry the moderator round, swap the moderator for another member, or take over manually.",
+  );
+  expect(failed.records[0]).toMatchObject({
+    action: "fallback",
+    attention: true,
+    targetKey: "claude",
+  });
+});
+
+it("hqTaskReassignableKeys lists capable room members other than the assignee", () => {
+  const task = {
+    id: "tk-1",
+    title: "Ship the release notes",
+    roomId: "g1",
+    agentKey: "dsh",
+    status: "running" as const,
+    providerRef: "p1",
+  };
+  const capable = request({
+    agents: [
+      registry.agents[0]!,
+      { ...registry.agents[1]!, capabilityTags: ["review"] },
+      registry.agents[2]!,
+    ],
+    tasks: [task],
+  });
+  // Claude is a tagged member; Newbie is an observer and Dsh is the assignee.
+  expect(hqTaskReassignableKeys(capable, capable.tasks[0]!)).toEqual(["claude"]);
+
+  const untagged = request({ agents: registry.agents, tasks: [task] });
+  expect(hqTaskReassignableKeys(untagged, untagged.tasks[0]!)).toEqual([]);
+
+  const direct = request({
+    rooms: [
+      {
+        id: "d1",
+        kind: "direct",
+        name: "Claude",
+        threadId: ThreadId.make("mcp:room-d1"),
+        agentKey: "claude",
+      },
+    ],
+    tasks: [{ ...task, roomId: "d1" }],
+  });
+  expect(hqTaskReassignableKeys(direct, direct.tasks[0]!)).toEqual([]);
+});
+
+it("the stuck and reassign rules never mutate the input registry (R10)", () => {
+  const source = request({
+    agents: [{ ...registry.agents[1]!, capabilityTags: ["review"] }, ...registry.agents],
+    tasks: [
+      {
+        id: "tk-1",
+        title: "Ship the release notes",
+        roomId: "g1",
+        agentKey: "dsh",
+        status: "running",
+        providerRef: "p1",
+      },
+    ],
+  });
+  const before = JSON.stringify(source);
+  runModerator(
+    source,
+    {
+      roomId: "g1",
+      event: "moderator-stuck",
+      moderatorKey: "dsh",
+      stuckMs: 120_000,
+      reason: "timeout",
+    },
+    NOW,
+  );
+  runModerator(
+    source,
+    {
+      roomId: "g1",
+      event: "task-failed",
+      taskId: "tk-1",
+      attempt: HQ_TASK_RETRY_LIMIT + 1,
+      reassignableKeys: ["claude"],
+    },
+    NOW,
+  );
+  expect(JSON.stringify(source)).toBe(before);
 });
 
 it("a custom record id replaces the deterministic one", () => {

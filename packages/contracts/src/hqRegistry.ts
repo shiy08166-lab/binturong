@@ -353,6 +353,11 @@ export const HqRegistry = Schema.Struct({
       model: Schema.optional(TrimmedString),
       /** Moderator prompt profile; omitted means the built-in default profile (A5). */
       promptProfile: Schema.optional(TrimmedString),
+      /**
+       * Watchdog deadline for one pending moderator coordination round, in
+       * milliseconds (KD8); omitted means the reactor's 120000 default.
+       */
+      watchdogMs: Schema.optional(Schema.Number),
     }),
   ),
   joinPolicy: Schema.optionalKey(HqJoinPolicy),

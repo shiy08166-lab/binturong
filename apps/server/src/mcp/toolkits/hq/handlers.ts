@@ -28,7 +28,12 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ClaudeMemClient } from "./ClaudeMemClient.ts";
 import { HqDispatchService } from "./dispatch.ts";
-import { appendModeratorRecord, hqRoomCanPost, runModerator } from "./moderator.ts";
+import {
+  appendModeratorRecord,
+  hqRoomCanPost,
+  hqTaskReassignableKeys,
+  runModerator,
+} from "./moderator.ts";
 import {
   hqTaskAttemptCount,
   invalidRequest,
@@ -980,6 +985,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
                       event: "task-failed",
                       taskId: task.id,
                       attempt: hqTaskAttemptCount(registry, task),
+                      reassignableKeys: hqTaskReassignableKeys(logged, task),
                     },
                     now,
                     {

@@ -3058,7 +3058,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "(이 페이지를 연 컴퓨터)"]
+      "c": [
+        " ",
+        "(이 페이지를 연 컴퓨터)"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3070,7 +3073,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· 실행하는 사람이 이 액세스 권한을 얻습니다"]
+      "c": [
+        " ",
+        "· 실행하는 사람이 이 액세스 권한을 얻습니다"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "방금 시작한 로그인만 승인하세요.",
@@ -5652,6 +5658,7 @@
   "a758991490d52a68": "재시도됨",
   "44d2acffa2473325": "에스컬레이션",
   "c8378abe60e1b20c": "대체",
+  "ad93c93e560e5ca6": "Search the room log",
   "843aed04f9871207": "Binturong",
   "8d712e3b01096e79": "세부 정보",
   "4821e772f3f1e741": "방 설정",
@@ -5663,29 +5670,9 @@
   "f0cf50f5a561950f": "참관자",
   "bd8e87512fd9bdf2": "할당되지 않음",
   "209a53522398bcc0": "{name}님이 진행",
+  "a972280b830646aa": "Hand \"{title}\" to another member; it restarts there in its own isolated thread.",
+  "8eeef8238ac8e159": "Stop \"{title}\"? Its isolated thread ends; the room log keeps the record.",
   "d325c0b1228d0f8f": "진행자",
-  "77778bad196b035f": "멤버",
-  "fb976abe5b22bbe6": "작업",
-  "dfbd8be653062783": "기록",
-  "b5d8e704cf09abec": "방 설정",
-  "336f5f4ead0176a5": "방 이름",
-  "0a99467390d044a0": "가입 정책",
-  "8d35a8d94d9e5fdd": "방 나가기",
-  "e1b41a4805c5fa6f": "방 삭제",
-  "6a0e0018051abaa4": "이 방에는 아직 작업이 없습니다.",
-  "cdbe2285f0cc4c6e": "아직 진행자 기록이 없습니다.",
-  "eb2762ced90b31fa": "실행 취소됨",
-  "f510356291976f4f": "실행 취소",
-  "0bb5823d6b8cf8bd": "허용 목록",
-  "df780546e77883e4": "누군가",
-  "13edb531e44bfdb2": "{target}에게 작업을 할당했습니다",
-  "db02518a88dd721e": "{target}을(를) 음소거했습니다",
-  "37fab83ffa003365": "{target}을(를) 자동 승인했습니다",
-  "41abf2ddd3659b2b": "{target}을(를) 다시 시도했습니다",
-  "2890bb176f6f3e9e": "{target}을(를) 에스컬레이션했습니다",
-  "67625c37c010ec34": "{target}(으)로 대체했습니다",
-  "9dd9fc87816e2944": "방을 업데이트했습니다",
-  "e4defb2c3cd42206": "보내는 중",
   "6a217935a928c209": [
     "Attempt ",
     {
@@ -5718,15 +5705,58 @@
       "v": "v"
     }
   ],
-  "1b7c524fccf06537": "확인 필요",
+  "6567183c3f4ba1c0": "Escalate",
+  "3f22cfb1c73188f2": "Reassign",
+  "766923ff627e34ea": "Cancel task",
+  "77778bad196b035f": "멤버",
+  "fb976abe5b22bbe6": "작업",
+  "dfbd8be653062783": "기록",
+  "b5d8e704cf09abec": "방 설정",
+  "336f5f4ead0176a5": "방 이름",
+  "0a99467390d044a0": "가입 정책",
+  "8d35a8d94d9e5fdd": "방 나가기",
+  "e1b41a4805c5fa6f": "방 삭제",
+  "7627c646770a59bf": "The group chat is a bulletin board for people; agents work in isolated cubbies and never pollute one another.",
+  "6a0e0018051abaa4": "이 방에는 아직 작업이 없습니다.",
+  "225993cce8fc567c": "Isolated thread / worktree",
+  "cdbe2285f0cc4c6e": "아직 진행자 기록이 없습니다.",
+  "eb2762ced90b31fa": "실행 취소됨",
+  "f510356291976f4f": "실행 취소",
+  "0e09f269f86b64cd": "No matching rows.",
   "a5006357141de510": "작업 보기",
+  "9ed5424941d77339": "Older rows stay reachable in the room archive.",
+  "606c5a98acb42151": "Reassign task",
+  "0bb5823d6b8cf8bd": "허용 목록",
+  "df780546e77883e4": "누군가",
+  "13edb531e44bfdb2": "{target}에게 작업을 할당했습니다",
+  "db02518a88dd721e": "{target}을(를) 음소거했습니다",
+  "37fab83ffa003365": "{target}을(를) 자동 승인했습니다",
+  "41abf2ddd3659b2b": "{target}을(를) 다시 시도했습니다",
+  "2890bb176f6f3e9e": "{target}을(를) 에스컬레이션했습니다",
+  "67625c37c010ec34": "{target}(으)로 대체했습니다",
+  "9dd9fc87816e2944": "방을 업데이트했습니다",
+  "e4defb2c3cd42206": "보내는 중",
+  "600a7b99d303fc1f": [
+    "worktree ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "3d9761e81798fcd8": "Resume",
+  "ce4c4dd83c1c94d1": "Add contact",
+  "1b7c524fccf06537": "확인 필요",
   "d827bbf87fbd23c0": "브랜치 보기",
   "243165df04a9ec90": "전달되지 않음",
   "c6206e9eedca3c24": "다시 보내기",
+  "8dd1af28f77c440a": "Reply",
   "e5e136bf585c3e8f": "Connection interrupted. Sending is paused until the room is live again.",
   "c9ba8e55f68c051c": "연락처 또는 방 변경 저장 실패",
   "f5114fb9c40fd929": "You",
+  "4b0e16b78b991a86": "Dispatch",
   "f506a34a1a74c579": "[작업] {title}",
+  "d46bb78480c08570": "[Escalated] {title} needs your decision",
   "4b3074297112cb9f": "방 세부 정보",
   "5217bee4491b3cc5": "방 목록으로",
   "b4013dbb802089b2": "세부 정보 닫기",
@@ -5768,6 +5798,7 @@
   "623a6466694ec500": "읽음으로 표시",
   "bd73aeca997b90d7": "No messages yet. Say hello when you are ready.",
   "2419868c801135b8": "입력 중…",
+  "870fbe2e87c34c02": "Cancel reply",
   "94ab4591ce101233": "댓글을 게시할 수 없습니다",
   "92d0d4eab2596772": "트래커가 거부했습니다.",
   "33591d9596fb7cb7": "댓글 추가",

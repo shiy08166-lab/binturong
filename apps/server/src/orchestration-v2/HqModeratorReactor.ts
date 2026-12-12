@@ -18,6 +18,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -27,7 +28,7 @@ import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
 import { resolveDispatchTarget, type HqDispatchInstance } from "../mcp/toolkits/hq/capabilities.ts";
-import { appendModeratorRecord } from "../mcp/toolkits/hq/moderator.ts";
+import { appendModeratorRecord, runModerator } from "../mcp/toolkits/hq/moderator.ts";
 import * as HqDispatch from "../mcp/toolkits/hq/dispatch.ts";
 import { HqRegistryEvents, type HqRegistryWriteEvent } from "../mcp/toolkits/hq/registryEvents.ts";
 import { persistRegistryChange } from "../mcp/toolkits/hq/registryWrite.ts";
@@ -71,6 +72,23 @@ export const HQ_MODERATOR_WINDOW_MS = 60_000;
 
 /** R2: at most this many moderator rounds per room per rolling hour. */
 export const HQ_MODERATOR_HOURLY_ROUND_BUDGET = 40;
+
+/**
+ * KD8: a coordination round with no seat progress for this long is stuck; the
+ * watchdog asks the user instead of retrying forever. The registry's
+ * `moderator.watchdogMs` overrides this default when present and positive.
+ */
+const HQ_MODERATOR_WATCHDOG_MS = 120_000;
+
+/** Watchdog sweep cadence; deadlines themselves come from the threshold above. */
+const HQ_WATCHDOG_TICK = Duration.seconds(1);
+
+const watchdogThresholdMs = (registry: HqRegistry): number => {
+  const configured = registry.moderator?.watchdogMs;
+  return typeof configured === "number" && Number.isFinite(configured) && configured > 0
+    ? configured
+    : HQ_MODERATOR_WATCHDOG_MS;
+};
 
 /** Prompt bounds: ledger rows, body slice, active-board cap and terminal-board entries. */
 const PROMPT_LEDGER_ROWS = 12;
@@ -352,6 +370,132 @@ const make = Effect.gen(function* () {
         Effect.asVoid,
       ),
     );
+
+  /**
+   * KD8: one pending coordination obligation per forwarded moderator round,
+   * keyed by trigger id. The deadline slides on any seat progress, and fires
+   * one fallback card when it lapses or the seat run fails outright.
+   */
+  interface WatchdogArm {
+    readonly roomId: string;
+    readonly seatThreadId: string;
+    readonly moderatorKey: string;
+    readonly triggerId: string;
+    readonly armedAtMs: number;
+    /** Sliding deadline in milliseconds; any seat event pushes it out. */
+    deadlineMs: number;
+  }
+  const watchdogArms = new Map<string, WatchdogArm>();
+
+  const armWatchdog = (
+    registry: HqRegistry,
+    room: HqGroupRoom,
+    moderatorKey: string,
+    seatThreadId: ThreadId,
+    triggerId: string,
+    now: number,
+  ): void => {
+    watchdogArms.set(triggerId, {
+      roomId: room.id,
+      seatThreadId: String(seatThreadId),
+      moderatorKey,
+      triggerId,
+      armedAtMs: now,
+      deadlineMs: now + watchdogThresholdMs(registry),
+    });
+  };
+
+  /**
+   * Post the moderator-stuck fallback card once and forget the arm. The pure
+   * rule (moderator.ts) computes the record; this only persists it, and a
+   * persist failure degrades to a log line so the watchdog loop never dies.
+   */
+  const fireWatchdogFallback = Effect.fn("HqModeratorReactor.fireWatchdogFallback")(function* (
+    arm: WatchdogArm,
+    now: number,
+    reason: "timeout" | "failed",
+  ) {
+    watchdogArms.delete(arm.triggerId);
+    const registry = yield* readRegistry;
+    if (registry === null) return;
+    const room = registry.rooms.find((candidate) => candidate.id === arm.roomId);
+    if (room === undefined || room.kind !== "group") return;
+    const moderated = runModerator(
+      registry,
+      {
+        roomId: room.id,
+        event: "moderator-stuck",
+        moderatorKey: arm.moderatorKey,
+        stuckMs: Math.max(0, now - arm.armedAtMs),
+        reason,
+      },
+      now,
+      { recordId: `mod-stuck:${arm.triggerId}` },
+    );
+    if (moderated.records.length === 0) return;
+    yield* persistRegistryChange(() =>
+      Effect.succeed({
+        persist: true,
+        registry: moderated.registry,
+        roomId: room.id,
+        rows: [],
+        finish: () => Effect.void,
+      }),
+    ).pipe(
+      Effect.provideService(Settings.ServerSettingsService, settings),
+      Effect.provideService(ThreadCommandExecutor.ThreadCommandExecutor, executor),
+      Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("hq moderator watchdog fallback failed", { cause }),
+      ),
+      Effect.asVoid,
+    );
+  });
+
+  /**
+   * KD8 consumption: a seat event either settles the pending obligations or is
+   * live progress that slides their deadlines out. A failed seat run fires the
+   * fallback immediately; a completed one settles every obligation armed on it.
+   */
+  const processWatchdogEvent = Effect.fn("HqModeratorReactor.processWatchdogEvent")(function* (
+    event: OrchestrationV2DomainEvent,
+  ) {
+    const armed = [...watchdogArms.values()].filter(
+      (candidate) => candidate.seatThreadId === String(event.threadId),
+    );
+    if (armed.length === 0) return;
+    const now = yield* clock.currentTimeMillis;
+    if (event.type === "run.updated" && event.payload.status === "failed") {
+      // An explicit driver failure never waits out the deadline.
+      for (const arm of armed) yield* fireWatchdogFallback(arm, now, "failed");
+      return;
+    }
+    if (event.type === "run.updated" && event.payload.status === "completed") {
+      for (const arm of armed) watchdogArms.delete(arm.triggerId);
+      return;
+    }
+    const registry = yield* readRegistry;
+    if (registry === null) return;
+    const threshold = watchdogThresholdMs(registry);
+    for (const arm of armed) arm.deadlineMs = now + threshold;
+  });
+
+  const sweepWatchdog = Effect.fn("HqModeratorReactor.sweepWatchdog")(function* () {
+    if (watchdogArms.size === 0) return;
+    const now = yield* clock.currentTimeMillis;
+    const expired = [...watchdogArms.values()].filter((arm) => arm.deadlineMs <= now);
+    for (const arm of expired) yield* fireWatchdogFallback(arm, now, "timeout");
+  });
+
+  const watchdogLoop = Effect.forever(
+    Effect.flatMap(clock.sleep(HQ_WATCHDOG_TICK), () =>
+      sweepWatchdog().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("hq moderator watchdog sweep failed", { cause }),
+        ),
+      ),
+    ),
+  );
 
   const provisionSeat = Effect.fn("HqModeratorReactor.provisionSeat")(function* (
     room: HqGroupRoom,
@@ -732,6 +876,8 @@ const make = Effect.gen(function* () {
     }
     noteRoundTime(room.id, now);
     yield* writeRoundObservation(room, moderator.key, seatThreadId, row.id, trigger.kind);
+    // KD8: the obligation is pending from the moment the round is forwarded.
+    armWatchdog(registry, room, moderatorKey, seatThreadId, row.id, now);
   });
 
   /** AC-24: a user row in a direct room becomes a system-dispatched task immediately. */
@@ -856,6 +1002,7 @@ const make = Effect.gen(function* () {
 
   /** Terminal run events wake one synthesis round for the owning task batch. */
   const handleDomainEvent = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+    yield* processWatchdogEvent(event);
     if (event.type !== "run.updated") return;
     const run = event.payload;
     if (run.status !== "completed" && run.status !== "failed") return;
@@ -943,6 +1090,7 @@ const make = Effect.gen(function* () {
       "synthesis",
       freshParent.id,
     );
+    armWatchdog(fresh, room, moderatorKey, seatThreadId, triggerId, now);
   });
 
   const shape: HqModeratorReactorShape = {
@@ -973,6 +1121,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      yield* forkParked(watchdogLoop);
     }),
   };
   return shape satisfies HqModeratorReactorShape;
