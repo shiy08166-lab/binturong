@@ -5705,6 +5705,38 @@
   "67625c37c010ec34": "cambió a {target}",
   "9dd9fc87816e2944": "actualizó la sala",
   "e4defb2c3cd42206": "Enviando",
+  "6a217935a928c209": [
+    "Attempt ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "560e5714ed1dd886": [
+    "Retry of ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "fb835fd78c565aab": [
+    "After ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "02d39f777d401f47": [
+    "via ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "1b7c524fccf06537": "Te necesita",
   "a5006357141de510": "Ver tarea",
   "d827bbf87fbd23c0": "Ver rama",

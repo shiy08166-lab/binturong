@@ -5,6 +5,7 @@ import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threa
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import {
   MessageId,
+  ThreadId,
   type HqMessageSetting,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -470,6 +471,48 @@ describe("read marks and attention", () => {
       taskForRow(ledgerRow({ id: "t", roomId: "group", authorKey: "user", body: "Other" }), [task]),
     ).toBeUndefined();
   });
+
+  it("matches a mirror run row to the task whose resultRef names the same run", () => {
+    const task = {
+      roomId: "group",
+      title: "Ship it",
+      status: "failed",
+      resultRef: "run:run-9",
+    };
+    const mirrorFailure = ledgerRow({
+      id: "hq-mirror:run:thr-1:run-9:failed",
+      roomId: "group",
+      authorKey: "dsh",
+      kind: "task",
+      body: "run failed",
+      attention: true,
+    });
+    expect(taskForRow(mirrorFailure, [task])).toBe(task);
+    expect(
+      taskForRow(
+        ledgerRow({
+          id: "hq-mirror:run:thr-1:run-other:failed",
+          roomId: "group",
+          authorKey: "dsh",
+          kind: "task",
+          body: "run failed",
+        }),
+        [task],
+      ),
+    ).toBeUndefined();
+    // Only run rows resolve this way; text mirrors keep the title match.
+    expect(
+      taskForRow(
+        ledgerRow({
+          id: "hq-mirror:msg:thr-1:m1",
+          roomId: "group",
+          authorKey: "dsh",
+          body: "run failed",
+        }),
+        [task],
+      ),
+    ).toBeUndefined();
+  });
 });
 
 describe("groupRoomMembers", () => {
@@ -547,7 +590,68 @@ describe("mergeRoomStream", () => {
     expect(hqStreamItemTime(stream[1]!)).toBe(NOW - 800);
   });
 
+  it("hides a transcript entry whose mirror row already owns the same engine message", () => {
+    // The mirror row id is minted from the seat thread and the engine message id, so the
+    // pair identifies the message exactly — however far apart the two copies arrive.
+    const rows = [
+      ledgerRow({
+        id: "hq-mirror:msg:thr-1:m1",
+        roomId: "group",
+        authorKey: "dsh",
+        body: "pong",
+        createdAt: NOW,
+      }),
+    ];
+    const timeline = [
+      entry({
+        id: "m1",
+        role: "assistant",
+        text: "pong",
+        createdAt: DateTime.makeUnsafe(NOW - 60 * 60_000),
+        authorKey: "dsh",
+        senderThreadId: ThreadId.make("thr-1"),
+      }),
+    ];
+    expect(mergeRoomStream(rows, timeline)).toHaveLength(1);
+  });
+
+  it("hides a transcript entry whose long body the mirror row truncated, but not another author's", () => {
+    const longText = "x".repeat(500);
+    const rows = [
+      ledgerRow({
+        id: "hq-mirror:msg:thr-1:m1",
+        roomId: "group",
+        authorKey: "dsh",
+        body: `${"x".repeat(400)}…`,
+        createdAt: NOW,
+      }),
+    ];
+    const timeline = [
+      entry({
+        id: "m1",
+        role: "assistant",
+        text: longText,
+        createdAt: DateTime.makeUnsafe(NOW - 1000),
+        authorKey: "dsh",
+        senderThreadId: ThreadId.make("thr-1"),
+      }),
+      entry({
+        id: "m2",
+        role: "assistant",
+        text: longText,
+        createdAt: DateTime.makeUnsafe(NOW - 900),
+        authorKey: "host",
+        senderThreadId: ThreadId.make("thr-2"),
+      }),
+    ];
+    const stream = mergeRoomStream(rows, timeline);
+    expect(stream).toHaveLength(2);
+    expect(stream.every((item) => item.source === "ledger" || item.entry.id === "m2")).toBe(true);
+  });
+
   it("does not hide a transcript entry that merely repeats an older message", () => {
+    // The weak author+body match is bounded by the relay window; an hour-old repeat
+    // is a message of its own and must stay visible next to the row it echoes.
     const rows = [
       ledgerRow({ id: "u1", roomId: "group", authorKey: "user", body: "again", createdAt: NOW }),
     ];
@@ -563,5 +667,48 @@ describe("mergeRoomStream", () => {
       }),
     ];
     expect(mergeRoomStream(rows, timeline)).toHaveLength(2);
+  });
+
+  it("hides a relayed copy that lands inside the body dedupe window", () => {
+    const rows = [
+      ledgerRow({ id: "u1", roomId: "group", authorKey: "user", body: "again", createdAt: NOW }),
+    ];
+    const timeline = [
+      entry({
+        id: "t1",
+        role: "user",
+        createdBy: "user",
+        text: "again",
+        createdAt: DateTime.makeUnsafe(NOW - 60_000),
+        authorKey: "user",
+        own: true,
+      }),
+    ];
+    expect(mergeRoomStream(rows, timeline)).toHaveLength(1);
+  });
+
+  it("keeps a same-author same-body entry from another thread beyond the window", () => {
+    const rows = [
+      ledgerRow({
+        id: "u1",
+        roomId: "group",
+        authorKey: "dsh",
+        body: "status ok",
+        createdAt: NOW,
+      }),
+    ];
+    const timeline = [
+      entry({
+        id: "t1",
+        role: "assistant",
+        text: "status ok",
+        createdAt: DateTime.makeUnsafe(NOW - 60 * 60_000),
+        authorKey: "dsh",
+        senderThreadId: ThreadId.make("thr-2"),
+      }),
+    ];
+    const stream = mergeRoomStream(rows, timeline);
+    expect(stream).toHaveLength(2);
+    expect(stream.some((item) => item.source === "thread")).toBe(true);
   });
 });

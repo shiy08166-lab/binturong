@@ -1,4 +1,4 @@
-import { MessageId, ThreadId, type HqRegistry } from "@t3tools/contracts";
+import { MessageId, ThreadId, type HqMessageSetting, type HqRegistry } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,9 +54,11 @@ import {
   type HqRoom,
   type HqTask,
 } from "./registry";
+import { mergeRoomStream } from "./chat";
 import {
   friendlyHqFailure,
   hqRoomHealth,
+  hqSeatHealth,
   toHqTimeline,
   type HqFailureItem,
   type HqMessage,
@@ -188,6 +190,81 @@ describe("toHqTimeline", () => {
   });
 });
 
+describe("HQ mirror stream", () => {
+  const mirroredRow = (
+    id: string,
+    authorKey: string,
+    body: string,
+    createdAt: number,
+  ): HqMessageSetting => ({
+    id,
+    roomId: HQ_GROUP_ROOM.id,
+    authorKey,
+    kind: "text",
+    body,
+    mentions: [],
+    createdAt,
+    delivery: "sent",
+    attention: false,
+  });
+
+  it("does not double-count a mirrored engine message against its ledger row", () => {
+    const engineMessage = message({
+      id: "m1",
+      role: "assistant",
+      createdBy: "agent",
+      text: "pong",
+      createdAt: DateTime.makeUnsafe("2026-11-19T06:00:00.000Z"),
+      senderThreadId: ThreadId.make("thr-1"),
+    });
+    const timeline = toHqTimeline([engineMessage], HQ_GROUP_ROOM);
+    const stream = mergeRoomStream(
+      [
+        mirroredRow(
+          "hq-mirror:msg:thr-1:m1",
+          timeline[0]!.authorKey,
+          engineMessage.text,
+          DateTime.toEpochMillis(engineMessage.createdAt),
+        ),
+      ],
+      timeline,
+    );
+    expect(stream).toHaveLength(1);
+    expect(stream[0]).toMatchObject({ source: "ledger", row: { id: "hq-mirror:msg:thr-1:m1" } });
+  });
+
+  it("merges mirrored transcript copies into their ledger rows without duplication", () => {
+    const timeline = toHqTimeline(
+      [
+        message({
+          id: "m1",
+          role: "assistant",
+          createdBy: "agent",
+          text: "one",
+          senderThreadId: ThreadId.make("thr-1"),
+        }),
+        message({
+          id: "m2",
+          role: "assistant",
+          createdBy: "agent",
+          text: "two",
+          senderThreadId: ThreadId.make("thr-1"),
+        }),
+      ],
+      HQ_GROUP_ROOM,
+    );
+    const stream = mergeRoomStream(
+      [
+        mirroredRow("hq-mirror:msg:thr-1:m1", "dsh", "one", 1000),
+        mirroredRow("hq-mirror:msg:thr-1:m2", "dsh", "two", 2000),
+      ],
+      timeline,
+    );
+    expect(stream).toHaveLength(2);
+    expect(stream.every((item) => item.source === "ledger")).toBe(true);
+  });
+});
+
 describe("HQ health", () => {
   it("explains authentication errors with their actual error code", () => {
     const text = friendlyHqFailure({
@@ -225,6 +302,38 @@ describe("HQ health", () => {
       now,
     );
     expect(recovered.kind).toBe("online");
+  });
+
+  it("judges health by the last message only, mirror copy included", () => {
+    const failure: HqFailureItem = {
+      updatedAt: DateTime.makeUnsafe("2026-11-19T06:01:00.000Z"),
+      failure: { class: "usage_limit", code: "429", message: "slow down", retryable: true },
+    };
+    const now = Date.parse("2026-11-19T07:00:00.000Z");
+    const older = message({
+      id: "hq-mirror:msg:thr-1:old",
+      role: "assistant",
+      createdBy: "agent",
+      text: "earlier reply",
+      createdAt: DateTime.makeUnsafe("2026-11-19T06:00:00.000Z"),
+      senderThreadId: ThreadId.make("thr-1"),
+    });
+    const newer = message({
+      id: "hq-mirror:msg:thr-1:new",
+      role: "assistant",
+      createdBy: "agent",
+      text: "latest reply",
+      createdAt: DateTime.makeUnsafe("2026-11-19T06:02:00.000Z"),
+      senderThreadId: ThreadId.make("thr-1"),
+    });
+    // The newer mirrored reply is the tail, so the older failure does not trip offline.
+    expect(
+      hqSeatHealth({ status: "live" }, { messages: [older, newer], failures: [failure] }, now).kind,
+    ).toBe("online");
+    // The same history with the older reply last reads as offline: only the tail counts.
+    expect(
+      hqSeatHealth({ status: "live" }, { messages: [newer, older], failures: [failure] }, now).kind,
+    ).toBe("offline");
   });
 });
 

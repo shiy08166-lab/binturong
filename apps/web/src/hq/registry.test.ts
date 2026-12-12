@@ -171,3 +171,38 @@ describe("resolveHqRegistry ghost rooms", () => {
     expect(view.rooms.map((room) => room.id).sort()).toEqual(["dm-live", "live", "open"]);
   });
 });
+
+describe("resolveHqRegistry task pass-through", () => {
+  const dsh: HqAgent = {
+    key: "dsh",
+    name: "DeepSeek Harness",
+    shortName: "DSH",
+    seatThreadId: ThreadId.make("mcp:seat-dsh"),
+    model: "deepseek-v4",
+    color: "#4356ff",
+  };
+  const saved: HqRegistry = {
+    ...EMPTY_HQ_REGISTRY,
+    agents: [dsh],
+    rooms: [
+      {
+        id: "g1",
+        name: "Room",
+        threadId: ThreadId.make("mcp:seat-g1"),
+        kind: "group",
+        memberKeys: ["dsh"],
+      },
+    ],
+    tasks: [
+      { id: "t-live", title: "Live task", roomId: "g1", status: "running" },
+      // A task of a room that no longer exists is not part of the view.
+      { id: "t-gone", title: "Ghost task", roomId: "ghost", status: "running" },
+    ],
+  };
+
+  it("carries every live-room task with its identity and drops dead-room tasks", () => {
+    const view = resolveHqRegistry(saved);
+    expect(view.tasks.map((task) => task.id)).toEqual(["t-live"]);
+    expect(view.tasks[0]).toBe(saved.tasks[0]);
+  });
+});

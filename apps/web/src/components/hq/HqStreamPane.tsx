@@ -8,6 +8,7 @@ import type { HqMessageSetting } from "@t3tools/contracts";
 import {
   groupMessagesByDay,
   hqStreamItemTime,
+  taskForRow,
   type HqDeliveryHint,
   type HqStreamItem,
 } from "../../hq/chat";
@@ -272,25 +273,14 @@ export function HqStreamPane(props: {
                   key={`ledger-${item.row.id}`}
                   row={item.row}
                   agents={agents}
-                  task={
-                    item.row.kind === "task"
-                      ? tasks.find(
-                          (task) => task.roomId === item.row.roomId && task.title === item.row.body,
-                        )
-                      : undefined
-                  }
+                  tasks={tasks}
+                  task={item.row.kind === "task" ? taskForRow(item.row, tasks) : undefined}
                   replyPreview={replyPreviewFor(item.row)}
                   retractable={retractableIds.has(item.row.id)}
                   onResend={onResend}
                   onRetract={onRetract}
                   onMarkRead={onMarkAttentionRead}
-                  onOpenTask={() =>
-                    onOpenTask(
-                      tasks.find(
-                        (task) => task.roomId === item.row.roomId && task.title === item.row.body,
-                      ),
-                    )
-                  }
+                  onOpenTask={() => onOpenTask(taskForRow(item.row, tasks))}
                 />
               ) : (
                 <HqThreadEntryRow
