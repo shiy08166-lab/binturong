@@ -1,5 +1,6 @@
 import {
   hqMessagesForRoom,
+  hqRegistryAppendInternalMessage,
   hqRegistryAppendMessage,
   hqRegistryAppendObservation,
   hqRegistryRequestRoomMembership,
@@ -43,6 +44,15 @@ import {
 } from "./registryWrite.ts";
 import { bridgeOf, readThreadMemory, threadMemoryBadges } from "./threadMemory.ts";
 import { HqToolkit } from "./tools.ts";
+import {
+  BRAINSTORM_ROUND_OBS_ID_PREFIX,
+  HQ_BRAINSTORM_MAX_ROUNDS,
+  brainstormRoundExhausted,
+  brainstormRoundInternalMessage,
+  brainstormRoundObservation,
+  brainstormNextRound,
+  scoopForRound,
+} from "./brainstorm.ts";
 
 /** Posts one contact may write in a room within the flood window before the moderator mutes it. */
 const HQ_FLOOD_ROWS_PER_WINDOW = 6;
@@ -1409,6 +1419,147 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
                   accepted: true,
                   agentKey: caller.key,
                   observationId,
+                } as const),
+            };
+          }),
+        );
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  t3_hq_scoop: McpToolAccess.writesEnvironment(
+    ({ roomId, round, participantKeys, selectedRowIds, maxRowsPerParticipant, maxChars }, check) =>
+      Effect.gen(function* () {
+        const seatThreadId = yield* callerSeatThreadId;
+        if (seatThreadId === null) {
+          return yield* invalidRequest("caller thread is not an HQ seat");
+        }
+        const random = yield* SecureRandom.SecureRandom;
+        return yield* persistRegistryChange((registry) =>
+          Effect.gen(function* () {
+            // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+            yield* check;
+            const caller = findCallerSeat(registry, seatThreadId);
+            if (caller === undefined) {
+              return {
+                persist: false,
+                registry,
+                roomId: "",
+                rows: [],
+                finish: () =>
+                  Effect.succeed({
+                    accepted: false,
+                    reason: "caller thread is not an HQ seat",
+                  } as const),
+              };
+            }
+            const room = registry.rooms.find((candidate) => candidate.id === roomId);
+            if (room === undefined) {
+              return yield* invalidRequest(`room ${roomId} is not an HQ room`);
+            }
+            // A brainstorm is a group-room ritual; direct rooms have no membership to spoon.
+            if (room.kind !== "group") {
+              return yield* invalidRequest(`room ${room.name} is not an HQ group room`);
+            }
+            // Moderator-only: the moderator composes every spoon of the round (KD4).
+            const moderatorKey = hqRoomModeratorKey(registry, room);
+            if (caller.key !== moderatorKey) {
+              return yield* invalidRequest(
+                `${caller.name} is not the moderator of ${room.name}; only the room moderator may scoop a round`,
+              );
+            }
+            if (!Number.isInteger(round) || round < 1) {
+              return yield* invalidRequest(`round must be a positive integer, got ${round}`);
+            }
+            // AC-09: rounds are sequential and bounded — past the cap the brainstorm is closed.
+            if (brainstormRoundExhausted(registry, room.id)) {
+              return yield* invalidRequest(
+                `brainstorm of ${room.name} already ran its ${HQ_BRAINSTORM_MAX_ROUNDS} rounds; open a new brainstorm instead`,
+              );
+            }
+            const nextRound = brainstormNextRound(registry, room.id);
+            if (round !== nextRound) {
+              return yield* invalidRequest(
+                `brainstorm round ${round} is out of order; the next round of ${room.name} is ${nextRound}`,
+              );
+            }
+            const selected = selectedRowIds ?? [];
+            // AC-07: round 1 has no prior ideas; a spoon on round 1 would smuggle one in.
+            if (round === 1 && selected.length > 0) {
+              return yield* invalidRequest(
+                "round 1 scoops nothing; there are no prior ideas before the first round",
+              );
+            }
+            // AC-08 audit precision: a selected id must be a real row of this room's log,
+            // so a typo can never silently narrow (or fake) the spoon.
+            const logRows = hqMessagesForRoom(registry.messages, room.id);
+            const unknownIds = selected.filter((id) => !logRows.some((row) => row.id === id));
+            if (unknownIds.length > 0) {
+              return yield* invalidRequest(
+                `selected row(s) are not in the room log of ${room.name}: ${unknownIds.join(", ")}`,
+              );
+            }
+            // A spoon feeds a round's participants; only members of this group take part.
+            const missingKeys = participantKeys.filter((key) => !room.memberKeys.includes(key));
+            if (participantKeys.length === 0 || missingKeys.length > 0) {
+              return yield* invalidRequest(
+                `participants must be members of ${room.name}${missingKeys.length > 0 ? `; not members: ${missingKeys.join(", ")}` : ""}`,
+              );
+            }
+            const excerpts = scoopForRound({
+              registry,
+              roomId: room.id,
+              round,
+              participantKeys,
+              selectedRowIds: selected,
+              maxRowsPerParticipant,
+              maxChars,
+            });
+            const now = yield* Clock.currentTimeMillis;
+            const observationId = `${BRAINSTORM_ROUND_OBS_ID_PREFIX}${room.id}:${round}:${yield* random.uuidV4()}`;
+            // D4: the round ledger is an observation row attributed to the moderator.
+            let updated = hqRegistryAppendObservation(
+              registry,
+              brainstormRoundObservation(
+                room.id,
+                round,
+                observationId,
+                String(room.threadId),
+                caller.key,
+                now,
+                participantKeys.length,
+                excerpts.length,
+              ),
+            );
+            // D4: internal bookkeeping rides the identity's own bus — best effort, dropped
+            // while the moderator identity has no context instance to send from.
+            const fromContext = (registry.contexts ?? []).find(
+              (context) => context.agentKey === caller.key,
+            );
+            if (fromContext !== undefined) {
+              updated = hqRegistryAppendInternalMessage(
+                updated,
+                brainstormRoundInternalMessage({
+                  id: `hq-brainstorm-round-msg:${observationId}`,
+                  agentKey: caller.key,
+                  fromContextId: fromContext.id,
+                  body: `scoop round ${round} of ${room.id}: ${excerpts.length} excerpt(s) for ${participantKeys.join(", ")}`,
+                  ts: now,
+                }),
+              );
+            }
+            return {
+              persist: true,
+              registry: updated,
+              roomId: room.id,
+              rows: [],
+              finish: () =>
+                Effect.succeed({
+                  accepted: true,
+                  agentKey: caller.key,
+                  roomId: room.id,
+                  round,
+                  excerpts: [...excerpts],
+                  nextRound: round + 1,
                 } as const),
             };
           }),

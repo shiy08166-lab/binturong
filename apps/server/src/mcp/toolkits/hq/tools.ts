@@ -451,6 +451,58 @@ const HqDispatchTool = Tool.make("t3_hq_dispatch", {
   }),
 }).annotate(Tool.Destructive, true);
 
+// One scooped excerpt of a brainstorm round: who said it, which row it came from, what it said.
+const HqScoopExcerpt = Schema.Struct({
+  agentKey: Schema.String.annotate({ description: "Contact key the excerpt is attributed to." }),
+  rowId: Schema.String.annotate({
+    description: "Id of the room-log row the excerpt was scooped from.",
+  }),
+  excerpt: Schema.String.annotate({
+    description: "The excerpt body, truncated by the server to the enforced char bound.",
+  }),
+});
+
+const HqScoopTool = Tool.make("t3_hq_scoop", {
+  ...shared,
+  description:
+    "As the room's moderator, spoon one brainstorm round: return only the prior ideas you select from the room log as signed, auditable excerpts (author key plus source row id) for the next round's prompts, and book the round in the HQ observation ledger. Round 1 scoops nothing (there are no prior ideas yet); later rounds return only selected rows, and unselected rows never enter the spoon. Rounds are strictly sequential and a room's brainstorm closes after 6 scooped rounds. The server enforces the bounds: at most 5 rows per participant and 4000 chars per excerpt no matter what you pass. Every participant then runs in a brand-new isolated thread, so feed each one its own prior ideas too if it should keep them. Moderator-only: a non-moderator seat is refused. Only works from a live seat thread whose seat thread id is registered in HQ. Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    roomId: Schema.String.annotate({ description: "The HQ room the brainstorm runs in." }),
+    round: Schema.Number.annotate({
+      description: "The brainstorm round being opened (1-based; must be exactly the next round).",
+    }),
+    participantKeys: Schema.Array(Schema.String).annotate({
+      description: "Contact keys taking part in this round; only their rows are scoopable.",
+    }),
+    selectedRowIds: Schema.optionalKey(
+      Schema.Array(Schema.String).annotate({
+        description:
+          "Room-log row ids selected as prior ideas; omitted or empty on round 1, and every id must exist in the room log.",
+      }),
+    ),
+    maxRowsPerParticipant: Schema.optionalKey(
+      Schema.Number.annotate({
+        description: "Rows per participant you want (default 5; the server caps it at 5).",
+      }),
+    ),
+    maxChars: Schema.optionalKey(
+      Schema.Number.annotate({
+        description: "Chars per excerpt you want (default 4000; the server caps it at 4000).",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    roomId: Schema.optionalKey(Schema.String),
+    round: Schema.optionalKey(Schema.Number),
+    excerpts: Schema.optionalKey(Schema.Array(HqScoopExcerpt)),
+    nextRound: Schema.optionalKey(Schema.Number),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+}).annotate(Tool.Destructive, true);
+
 export const HqToolkit = Toolkit.make(
   HqReadTool,
   HqPostTool,
@@ -461,4 +513,5 @@ export const HqToolkit = Toolkit.make(
   HqThreadsTool,
   HqThreadMemoryTool,
   HqObserveWriteTool,
+  HqScoopTool,
 );

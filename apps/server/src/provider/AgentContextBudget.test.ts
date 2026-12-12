@@ -139,6 +139,32 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
+// R9 tool-surface budget: the flagship added exactly three HQ tools (task_create,
+// dispatch, scoop). A fourth new t3_hq_* tool must first pass the agent-context
+// review: re-measure agentContextBudget.json and attach the agent-context-increase
+// label before it lands.
+it.effect("the HQ flagship adds exactly its three budgeted tools", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const hqToolNames = mcp.tools
+      .map(({ tool }) => tool.name)
+      .filter((name) => name.startsWith("t3_hq_"))
+      .sort();
+    expect(hqToolNames).toEqual([
+      "t3_hq_dispatch",
+      "t3_hq_membership_request",
+      "t3_hq_observe_write",
+      "t3_hq_post",
+      "t3_hq_read",
+      "t3_hq_scoop",
+      "t3_hq_task_create",
+      "t3_hq_task_update",
+      "t3_hq_thread_memory",
+      "t3_hq_threads",
+    ]);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
 // needs the agent-context-increase label. Lower the values when the text shrinks.
 it.effect("agent context matches the committed budget", () =>
