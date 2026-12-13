@@ -893,7 +893,7 @@ Wave 10 ─ [19]
   - **R1 门禁**：
     - [integration] Given Step 4+5 未合并，When 镜像写，Then flag 禁用；合并后 intent×镜像交错无丢行。
 
-#### Step 11 — 主持人 reactor 触发与综合（C2 + C8，KD1/KD8）
+#### Step 11 — 主持人 reactor 触发与综合（C2 + C8，KD1/KD8） [DONE — de6aff3a86]
 
 - **目标**：直聊自动派活、群聊@/派活触发、子任务终态→综合唤醒、steering 触发；主持人独立 seat。
 - **产出**：`apps/server/src/orchestration-v2/HqModeratorReactor.ts` + `HqModeratorReactor.test.ts`。
@@ -956,7 +956,7 @@ Wave 10 ─ [19]
   - **scoped prompt**：
     - [unit] Given registry，When 组 prompt，Then 含目标+有界摘录+任务板+能力卡，经 message.dispatch queue_after_active。
 
-#### Step 12 — 看门狗 + 兜底 + 有界恢复（M4，KD8） [DONE]
+#### Step 12 — 看门狗 + 兜底 + 有界恢复（M4，KD8） [DONE — b2439a2ab5]
 
 - **目标**：主持人 stuck 检测 + 兜底卡；子任务失败有界重试→改派→升级；规则引擎仅兜底。
 - **产出**：`moderator.ts` 扩展（+`moderator-stuck`）+ `moderator.test.ts`；**看门狗 = C2（HqModeratorReactor）内的专用计时臂（决定，修复 judge gap 4 原"C2 内或独立"悬置）**。理由：看门狗键 off 的 run 事件正是 reactor 已订阅的同一域事件流，且共享 per-seat 义务/进展状态；独立服务会重复订阅 + 重复 seat-progress 跟踪。规则引擎兜底（moderator.ts `moderator-stuck`）仍独立（R10：规则引擎仅兜底不主动协调）。
@@ -1009,7 +1009,7 @@ Wave 10 ─ [19]
   - **R10 兜底唯一**：
     - [unit] Given 主持人常态决策在跑，When 规则引擎，Then 仅兜底介入，不双轨冲突。
 
-#### Step 13 — 集思广益 scoop（C6 + C11，KD4）
+#### Step 13 — 集思广益 scoop（C6 + C11，KD4） [DONE — d7c6702ca0]
 
 - **目标**：主持人中介的受控 scoop，每轮全新隔离上下文，一勺可审查。
 - **产出**：`apps/server/src/mcp/toolkits/hq/brainstorm.ts` + `brainstorm.test.ts`；`t3_hq_scoop` 工具（handlers.ts/tools.ts）；**`apps/server/src/provider/AgentContextBudget.test.ts` 更新（修复 judge gap 2：`t3_hq_scoop` 是第 3 个新工具，Step 9 预算测试仅覆盖 2 工具，本步须把第 3 工具纳入预算断言）**；`apps/server/src/mcp/McpHttpServer.ts:1322–1326` `layerHqToolkit` 注入 C6 brainstorm（**G3 补**：与 Step 8 共享 McpHttpServer.ts，序 8→13，经 11→8 传递保证 8 先合并）。
@@ -1115,7 +1115,7 @@ Wave 10 ─ [19]
   - **AC-15 任务卡导航**：
     - [component] Given 任务卡，When 点击，Then openTask→providerRef 线程视图（全转录）+ worktree/branch 标签。
 
-#### Step 15 — Web 卡片/署名/合并（M9/M10/M11/M12/M15）
+#### Step 15 — Web 卡片/署名/合并（M9/M10/M11/M12/M15） [DONE — 4be8a2ac94]
 
 - **目标**：新卡种 + 署名 + 强 dedupe + 镜像感知模型。
 - **产出**：`chat.ts`、`registry.ts`、`HqStreamPane`/`HqMessageRow`、`model.ts` + `model.test.ts`/`registry.test.ts`；扩展既有 `apps/web/src/hq/chat.test.ts`（dedupe）+ 新 `apps/web/src/components/hq/HqMessageRow.browser.test.tsx`（卡种/署名 component）。
@@ -1261,7 +1261,7 @@ Wave 10 ─ [19]
 
 ### Polish
 
-#### Step 18 — E2E S1–S13 + 既有测试扩展（M16）
+#### Step 18 — E2E S1–S13 + 既有测试扩展（M16） [DONE — ac1f2780cb]
 
 - **目标**：全场景端到端 + 错误路径 + 隔离套件 + 状态机守卫；27 AC 全映射。
 - **产出**：E2E 测试（S1–S13，**经 testkit `ProviderReplayHarness`/`DeterministicRuntime` + ndjson transcript fixtures 脚本化主持人/成员 LLM 工具调用，禁 live LLM**；看门狗 fake-clock）；既有 **7** 测试文件扩展；AC→测试 traceability。
@@ -1340,10 +1340,10 @@ Wave 10 ─ [19]
 - **风险+缓解**：phase-2 承诺遗忘（Low）→ 草稿任务落盘 + Notes 引用。
 - **体量**：Small。**覆盖**：Notes phase-2；DoD。
 - **Verification**：级别 **LOW → None**（Gate 0 SkipAll：纯文档草稿+DoD 审计，无运行逻辑/无测试对象；机械清单核对，不设 rubric/评审）。核对清单：
-  - [ ] phase-2 草稿含 custom ACP headless 路径 `apps/server/src/provider/Drivers/AcpRegistrySessions.ts` + AC-10/12 原始范围恢复说明。
-  - [ ] D1=B 回退 delta 文档（web 直写回退路径与 D1=A 的差异）成文。
-  - [ ] NC1（拆解卡后自动 approve）/NC2（每轮新隔离上下文含自身先前想法）/NC3（看门狗 120s 可配置+driver 失败立即）跟踪项落盘。
-  - [ ] DoD 审计：14 项逐条核对，verification 记录（19 步/41 评审）汇总入档。
+  - [x] phase-2 草稿含 custom ACP headless 路径 `apps/server/src/provider/Drivers/AcpRegistrySessions.ts` + AC-10/12 原始范围恢复说明。
+  - [x] D1=B 回退 delta 文档（web 直写回退路径与 D1=A 的差异）成文。
+  - [x] NC1（拆解卡后自动 approve）/NC2（每轮新隔离上下文含自身先前想法）/NC3（看门狗 120s 可配置+driver 失败立即）跟踪项落盘。
+  - [x] DoD 审计：14 项逐条核对，verification 记录（19 步/41 评审）汇总入档。
 - **Test Strategy**：不适用（Gate 0 SkipAll——文档草稿，无逻辑/无边界/无 UI；测试对象为前 18 步产物，已在各自 Test Strategy 与 Step 18 全量 e2e 覆盖）。
 
 ### Implementation Summary
