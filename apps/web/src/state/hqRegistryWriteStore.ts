@@ -156,6 +156,9 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     }
   };
   pending = restore();
+  // Only edits restored from storage lack anchors that were never derived (anchors are
+  // functions, so they cannot be persisted); each is rebuilt from the fresh base exactly once.
+  const needsRebuild = new Set(pending.map((edit) => edit.editId));
 
   const emit = () => {
     for (const listener of listeners) listener();
@@ -163,6 +166,7 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
 
   const drop = (editId: string, reason: string) => {
     pending = pending.filter((edit) => edit.editId !== editId);
+    needsRebuild.delete(editId);
     error = reason;
     persist();
     emit();
@@ -172,11 +176,19 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
   const reconcile = () => {
     if (base === null) return;
     const registry = base;
-    // Restored edits (anchors not serializable) re-derive their row anchors from the fresh
-    // base; a restored edit whose rows already match is then dropped by the landed check.
+    // Only a RESTORED edit (anchors not serializable) re-derives its row anchors, once. A live
+    // edit keeps its object identity: rebuilding an un-anchored one (ack-class intent, bootstrap
+    // row) mid-flight made the reply ack a detached copy, and the rebuilt copy was re-sent
+    // forever (0.1.12: ~120 restartRoomSession RPC/s, each minting another room thread id).
     let restored = false;
     pending = pending.map((edit) => {
-      if (edit.anchors !== undefined || edit.payload.kind === "markRead") return edit;
+      if (
+        edit.anchors !== undefined ||
+        edit.payload.kind === "markRead" ||
+        !needsRebuild.delete(edit.editId)
+      ) {
+        return edit;
+      }
       restored = true;
       const rebuilt = hqBuildPendingEdit(
         edit.editId,
@@ -211,8 +223,16 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     const head = pending.find((edit) => edit.ackedRevision === undefined);
     const active = transport;
     if (head === undefined || active === null || base === null) return;
+    if (head.attempts >= HQ_MAX_SEND_ATTEMPTS) {
+      // Circuit breaker: whatever the outcomes were, one edit never leaves the client more
+      // often than the retry budget, so no resend path can turn into an RPC storm.
+      drop(head.editId, "hq registry write exceeded its send budget");
+      void pump();
+      return;
+    }
     inFlightId = head.editId;
     head.attempts += 1;
+    const headId = head.editId;
     // Snapshot for the async send: the synced base can change while the call is in flight.
     const baseAtSend = base;
     void (async () => {
@@ -226,9 +246,11 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
         };
       }
       inFlightId = null;
-      // The edit may already be gone (a streamChanges sync mirrored it mid-flight).
-      const stillQueued = pending.some((edit) => edit.editId === head.editId);
-      if (!stillQueued) {
+      // Resolve the LIVE edit by id: the queued object may have been replaced mid-flight (a
+      // restored edit is rebuilt on its first sync), and the ack must land on the copy that
+      // is still queued — acking a detached copy would make the edit a resend head again.
+      const live = pending.find((edit) => edit.editId === headId);
+      if (live === undefined) {
         void pump();
         return;
       }
@@ -237,20 +259,20 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
           // The ack IS delivery: with a revision the overlay lands when the synced base
           // reaches it; without one (older server) treat it as delivered at the base
           // revision now, so the row can never become a resend head (double insurance).
-          head.ackedRevision = outcome.revision ?? baseAtSend.revision ?? 0;
+          live.ackedRevision = outcome.revision ?? baseAtSend.revision ?? 0;
           error = null;
           persist();
           emit();
           void pump();
           return;
         case "rejected":
-          drop(head.editId, outcome.reason);
+          drop(live.editId, outcome.reason);
           void pump();
           return;
         case "retryable":
         default: {
-          if (head.attempts >= HQ_MAX_SEND_ATTEMPTS) {
-            drop(head.editId, outcome.reason);
+          if (live.attempts >= HQ_MAX_SEND_ATTEMPTS) {
+            drop(live.editId, outcome.reason);
             void pump();
             return;
           }

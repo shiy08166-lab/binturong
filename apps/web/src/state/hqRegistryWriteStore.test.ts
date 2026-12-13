@@ -240,4 +240,104 @@ describe("hqRegistryWriteStore", () => {
     expect(revived.pending()).toHaveLength(1);
     expect(revived.pending()[0]?.ackClass).toBe("accepted");
   });
+
+  it("sends an ack-class edit once even when a stream sync lands mid-flight", async () => {
+    // Regression (0.1.12 storm): the server persists the restart and its settings echo
+    // reaches the client BEFORE the RPC reply. Reconcile used to rebuild every un-anchored
+    // edit, so the reply acked a detached object and the rebuilt copy was re-sent forever
+    // (~120 restartRoomSession RPC/s, each minting another room thread id).
+    const store = createHqRegistryWriteStore(newEnv());
+    const groupBase: HqRegistry = {
+      ...EMPTY_HQ_REGISTRY,
+      revision: 7,
+      rooms: [
+        {
+          id: "room-1",
+          name: "HQ",
+          threadId: ThreadId.make("thread-room-1"),
+          kind: "group",
+          memberKeys: [],
+        },
+      ],
+    };
+    const sends: string[] = [];
+    const outcomes: Array<Deferred<HqSendOutcome>> = [];
+    const send: HqWriteTransport = (payload) => {
+      sends.push(payload.kind === "intent" ? payload.intent.type : "markRead");
+      const done = deferred<HqSendOutcome>();
+      outcomes.push(done);
+      return done.promise;
+    };
+    store.submit(
+      { payload: { kind: "intent", intent: { type: "restartRoomSession", roomId: "room-1" } } },
+      groupBase,
+      send,
+    );
+    expect(sends).toEqual(["restartRoomSession"]);
+
+    // The persisted echo (server-minted thread id, revision 8) lands while the reply is in flight.
+    store.sync({
+      ...groupBase,
+      revision: 8,
+      rooms: [{ ...groupBase.rooms[0]!, threadId: ThreadId.make("mcp:server-minted") }],
+    });
+    outcomes[0]?.resolve({ kind: "accepted", revision: 8 });
+    await flush();
+    store.pump();
+    store.sync({ ...groupBase, revision: 8 });
+    store.pump();
+
+    expect(sends).toEqual(["restartRoomSession"]);
+    expect(store.pending()).toHaveLength(0);
+    expect(store.error()).toBeNull();
+  });
+
+  it("sends an ack-class bootstrap row once even when a stream sync lands mid-flight", async () => {
+    const store = createHqRegistryWriteStore(newEnv());
+    const materialized = { ...EMPTY_HQ_REGISTRY, revision: 3, agents: [agent("a1")] };
+    const sends: string[] = [];
+    const outcomes: Array<Deferred<HqSendOutcome>> = [];
+    const send: HqWriteTransport = (payload) => {
+      sends.push(payload.kind === "intent" ? payload.intent.type : "markRead");
+      const done = deferred<HqSendOutcome>();
+      outcomes.push(done);
+      return done.promise;
+    };
+    store.submit(
+      {
+        payload: { kind: "intent", intent: { type: "addAgent", agent: agent("a1") } },
+        ackClass: "accepted",
+      },
+      materialized,
+      send,
+    );
+    expect(sends).toEqual(["addAgent"]);
+
+    store.sync({ ...materialized, revision: 4 });
+    outcomes[0]?.resolve({ kind: "accepted", revision: 4 });
+    await flush();
+    store.pump();
+
+    expect(sends).toEqual(["addAgent"]);
+    expect(store.pending()).toHaveLength(0);
+  });
+
+  it("never sends one edit more often than the send budget", async () => {
+    // Circuit breaker for any future resend path: an edit cannot leave the client more
+    // than HQ_MAX_SEND_ATTEMPTS times, whatever the outcomes are.
+    const store = createHqRegistryWriteStore(newEnv());
+    // The ack names a revision the base never reaches, so the edit stays queued (acked).
+    const send = vi.fn(async (): Promise<HqSendOutcome> => ({ kind: "accepted", revision: 100 }));
+    const editId = store.submit(addRequest("a1"), base, send);
+    await flush();
+    for (let round = 0; round < HQ_MAX_SEND_ATTEMPTS * 3; round += 1) {
+      const queued = store.pending().find((edit) => edit.editId === editId);
+      if (queued === undefined) break;
+      delete queued.ackedRevision; // pretend the ack was lost (the storm's signature)
+      store.pump();
+      await flush();
+    }
+    expect(send.mock.calls.length).toBeLessThanOrEqual(HQ_MAX_SEND_ATTEMPTS);
+    expect(store.pending().some((edit) => edit.editId === editId)).toBe(false);
+  });
 });
