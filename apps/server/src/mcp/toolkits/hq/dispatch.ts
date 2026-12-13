@@ -194,7 +194,11 @@ const make = Effect.gen(function* () {
             persist: true,
             registry,
             roomId: input.task.roomId,
-            rows: [escalateRow(`dispatch-refused-${input.task.id}`, reason, now)],
+            // Per-assignee id: two agents failing the same task must both surface
+            // instead of the second row being deduplicated into the first.
+            rows: [
+              escalateRow(`dispatch-refused-${input.task.id}-${input.agent.key}`, reason, now),
+            ],
             finish: () => Effect.void,
           };
         }),

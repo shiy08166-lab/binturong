@@ -403,4 +403,37 @@ describe("HQ headless dispatch lifecycle (Step 8, KD3)", () => {
       expect(escalate).toBeDefined();
     }),
   );
+
+  it.effect(
+    "pre-spawn refusal rows are per-assignee: two agents failing one task both surface (AC-26)",
+    () =>
+      Effect.gen(function* () {
+        const claudeAgent: HqAgentSetting = {
+          ...codexAgent,
+          key: "claude",
+          name: "Claude",
+          seatThreadId: ThreadId.make("mcp:seat-claude"),
+        };
+        const task = mkTask("dup");
+        const harness = makeHarness({
+          registry: registryWith([task]),
+          providers: [],
+        });
+        const firstExit = yield* Effect.exit(run(harness, task));
+        expect(firstExit._tag).toBe("Failure");
+        const secondExit = yield* Effect.exit(
+          Effect.gen(function* () {
+            const service = yield* HqDispatchService;
+            return yield* service.dispatchTask({ ...input(task), agent: claudeAgent });
+          }).pipe(Effect.provide(harness.layer)),
+        );
+        expect(secondExit._tag).toBe("Failure");
+
+        const rows = messagesOf(harness.registry()).filter((m) => m.action === "escalate");
+        expect(rows.map((row) => row.id)).toEqual([
+          "dispatch-refused-dup-codex",
+          "dispatch-refused-dup-claude",
+        ]);
+      }),
+  );
 });

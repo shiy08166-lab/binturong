@@ -1,0 +1,11 @@
+# HqFlagshipE2E scripted S1 (AC-01/02/05/13/16).
+# The seat runs REAL HQ handlers (t3_hq_task_create / t3_hq_dispatch / t3_hq_task_update /
+# t3_hq_post); no live model call and no fixture step may author a user row.
+# $taskId1 references the first task created in this fixture.
+# AC-04 (dispatch refused behind a dependency chain) is covered by scenario S2.
+{"phase":"trigger","tool":"t3_hq_task_create","args":{"roomId":"g1","title":"Spec the login revamp","agentKey":"codex"}}
+{"phase":"trigger","tool":"t3_hq_dispatch","args":{"taskId":"task-nope"}}
+{"phase":"trigger","tool":"t3_hq_dispatch","args":{"taskId":"$taskId1"}}
+{"phase":"synthesis","tool":"t3_hq_task_update","args":{"taskId":"$taskId1","status":"done","resultRef":"file://results/login-spec.md"}}
+{"phase":"synthesis","tool":"t3_hq_post","args":{"roomId":"g1","body":"Progress: the login spec landed; synthesis follows."}}
+{"phase":"synthesis","tool":"t3_hq_post","args":{"roomId":"g1","body":"Login revamp synthesis: spec (codex) completed. Overall: the room goal moves to its next stage."}}
