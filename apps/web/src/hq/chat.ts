@@ -1,5 +1,6 @@
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
+  HQ_MIRROR_ROW_PREFIX,
   hqRoomOfflineMemberKeys,
   hqRoomRole,
   type HqMessageSetting,
@@ -26,8 +27,6 @@ const RUNNING_STATUSES: ReadonlySet<string> = new Set([
   "starting",
   "running",
 ]);
-/** A thread entry that repeats a ledger row written moments earlier is the same message. */
-const TRANSCRIPT_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
 
 const TODAY_LABEL = msg("Today");
 const YESTERDAY_LABEL = msg("Yesterday");
@@ -166,13 +165,19 @@ export function buildUserMessage(input: {
   readonly now?: number;
   readonly id?: string;
   readonly replyToId?: string;
+  /**
+   * The group room's explicit dispatch button: files the row as kind "task" so the
+   * moderator classifies it as a trigger even when the text carries no @. Casual chat
+   * (no @, no button) stays kind "text" and never wakes a seat.
+   */
+  readonly dispatch?: boolean;
 }): HqMessageSetting {
   const mentions = [...input.mentions];
   return {
     id: input.id ?? randomUUID(),
     roomId: input.roomId,
     authorKey: HQ_USER_KEY,
-    kind: mentions.length > 0 ? "mention" : "text",
+    kind: input.dispatch === true ? "task" : mentions.length > 0 ? "mention" : "text",
     body: input.body.trim(),
     mentions,
     createdAt: input.now ?? Date.now(),
@@ -288,12 +293,21 @@ export function retractableRecords(
   );
 }
 
-/** The task a "task" row describes, matched by room and title. */
-export function taskForRow(
-  row: HqMessageSetting,
-  tasks: ReadonlyArray<{ readonly roomId: string; readonly title: string }>,
-) {
-  return tasks.find((task) => task.roomId === row.roomId && task.title === row.body);
+/**
+ * The task a "task" row describes: a room-scoped title match first, then a mirror run
+ * row (`${HQ_MIRROR_ROW_PREFIX}run:${threadId}:${runId}:${status}`) matched by the task
+ * whose terminal `resultRef` names that run.
+ */
+export function taskForRow<
+  T extends { readonly roomId: string; readonly title: string; readonly resultRef?: string },
+>(row: HqMessageSetting, tasks: ReadonlyArray<T>): T | undefined {
+  const byTitle = tasks.find((task) => task.roomId === row.roomId && task.title === row.body);
+  if (byTitle !== undefined) return byTitle;
+  if (!row.id.startsWith(HQ_MIRROR_ROW_PREFIX)) return undefined;
+  const rest = row.id.slice(HQ_MIRROR_ROW_PREFIX.length);
+  if (!rest.startsWith("run:")) return undefined;
+  const runId = rest.split(":")[2];
+  return tasks.find((task) => task.resultRef === `run:${runId}`);
 }
 
 export type HqSeatStates = Readonly<Record<string, EnvironmentThreadState | undefined>>;
@@ -418,11 +432,14 @@ export function hqStreamItemTime(item: HqStreamItem): number {
     : DateTime.toEpochMillis(item.entry.createdAt);
 }
 
+/** How far from its ledger row a relayed copy may land and still count as the same message. */
+const TRANSCRIPT_BODY_DEDUPE_WINDOW_MS = 5 * 60_000;
+
 /**
- * What the stream shows: every ledger row of the room, plus the seat thread's own
- * transcript where the log has no row for it yet (the host's replies, and history
- * from before the log existed). A transcript entry that repeats a ledger row of the
- * same author within a few minutes is the same message and is left out.
+ * The stream: every ledger row, plus the seat thread's transcript where the log has no
+ * row yet. Exact mirror-id identity dedupes at any age; the weaker author+body match
+ * (including a mirror-truncated body) only covers a copy within the relay window —
+ * a later repeat of an older message still shows.
  */
 export function mergeRoomStream(
   rows: readonly HqMessageSetting[],
@@ -430,13 +447,20 @@ export function mergeRoomStream(
 ): HqStreamItem[] {
   const items: HqStreamItem[] = rows.map((row) => ({ source: "ledger", row }));
   for (const entry of timeline) {
-    const at = DateTime.toEpochMillis(entry.createdAt);
-    const covered = rows.some(
-      (row) =>
-        row.authorKey === entry.authorKey &&
-        row.body.trim() === entry.text.trim() &&
-        Math.abs(row.createdAt - at) <= TRANSCRIPT_DEDUPE_WINDOW_MS,
-    );
+    const mirrorId =
+      entry.senderThreadId === undefined
+        ? undefined
+        : `${HQ_MIRROR_ROW_PREFIX}msg:${entry.senderThreadId}:${entry.id}`;
+    const body = entry.text.trim();
+    const entryMs = DateTime.toEpochMillis(entry.createdAt);
+    const covered = rows.some((row) => {
+      if (row.id === mirrorId) return true;
+      if (row.authorKey !== entry.authorKey) return false;
+      if (Math.abs(row.createdAt - entryMs) > TRANSCRIPT_BODY_DEDUPE_WINDOW_MS) return false;
+      return (
+        row.body === body || (row.body.endsWith("…") && body.startsWith(row.body.slice(0, -1)))
+      );
+    });
     if (!covered) items.push({ source: "thread", entry });
   }
   return items.sort((left, right) => hqStreamItemTime(left) - hqStreamItemTime(right));

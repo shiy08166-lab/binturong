@@ -48,6 +48,7 @@ import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
@@ -88,6 +89,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadLaunchService)({}),
   Layer.mock(ThreadManagementService)({}),
   Layer.mock(ThreadSearch)({}),
+  ThreadCommandExecutor.layer,
   NodeSqliteClient.layer({ filename: ":memory:" }),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
@@ -133,6 +135,32 @@ it.effect("only request_secret and send_to_user ask Claude Code to load them up 
     expect(alwaysLoad).toEqual([
       ["request_secret", { "anthropic/alwaysLoad": true }],
       ["send_to_user", { "anthropic/alwaysLoad": true }],
+    ]);
+  }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+// R9 tool-surface budget: the flagship added exactly three HQ tools (task_create,
+// dispatch, scoop). A fourth new t3_hq_* tool must first pass the agent-context
+// review: re-measure agentContextBudget.json and attach the agent-context-increase
+// label before it lands.
+it.effect("the HQ flagship adds exactly its three budgeted tools", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const hqToolNames = mcp.tools
+      .map(({ tool }) => tool.name)
+      .filter((name) => name.startsWith("t3_hq_"))
+      .sort();
+    expect(hqToolNames).toEqual([
+      "t3_hq_dispatch",
+      "t3_hq_membership_request",
+      "t3_hq_observe_write",
+      "t3_hq_post",
+      "t3_hq_read",
+      "t3_hq_scoop",
+      "t3_hq_task_create",
+      "t3_hq_task_update",
+      "t3_hq_thread_memory",
+      "t3_hq_threads",
     ]);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

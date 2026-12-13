@@ -89,6 +89,13 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as HqMirrorBridge from "./mcp/toolkits/hq/HqMirrorBridge.ts";
+import * as HqDispatch from "./mcp/toolkits/hq/dispatch.ts";
+import {
+  HqModeratorReactor,
+  layer as HqModeratorReactorLayer,
+} from "./orchestration-v2/HqModeratorReactor.ts";
+import { layer as hqRegistryEventsLayer } from "./mcp/toolkits/hq/registryEvents.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -224,6 +231,7 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
@@ -726,6 +734,30 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqMirrorBridge.HqMirrorBridge;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(HqMirrorBridge.layer)),
+  // Step 11: the agentic moderator reactor consumes the same registry-write bus the
+  // locked write path publishes to (shared memoized `hqRegistryEventsLayer` below).
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqModeratorReactor;
+      yield* service.start();
+    }),
+  ).pipe(
+    Layer.provide(HqModeratorReactorLayer),
+    // AC-24 direct tasks go through HqDispatch, which resolves provider adapters from
+    // the registry; scope the registry to this block so the residual does not leak.
+    Layer.provide(
+      HqDispatch.layer.pipe(
+        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      ),
+    ),
+    Layer.provide(RuntimeLayer.layerProjectService),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -733,6 +765,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
+  // The HQ registry-write bus: one memoized instance shared by the locked write path
+  // (publishes appended rows) and the Step 11 moderator reactor (consumes them).
+  Layer.provideMerge(hqRegistryEventsLayer),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretCheck.layer),
@@ -1377,7 +1412,14 @@ const layerMakeServer = Layer.unwrap(
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
+).pipe(
+  Layer.provide(ProcessRunner.layer),
+  // R1: the ONE ThreadCommandExecutor of this process, shared by the MCP HQ toolkit and the
+  // ws.ts hq.submitIntent / hq.markRead entries. A repeated provide stays one instance (Effect
+  // memoizes within a build); a split comes from a second build (the per-connection ws.ts
+  // stack), Layer.fresh, or a second make. See mcp/toolkits/hq/crossEntryLock.test.ts.
+  Layer.provide(ThreadCommandExecutor.layer),
+);
 
 export const runServer = Layer.launch(
   // For the layers above whose spawner requirement is not met by one of them.

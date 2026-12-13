@@ -1,36 +1,25 @@
-import { ThreadId } from "@t3tools/contracts";
+import {
+  HQ_UNPROVISIONED_SEAT_THREAD_ID,
+  ThreadId,
+  type HqAgentTransport,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { Fragment, useState } from "react";
 import { useGT } from "gt-react";
 
-import { usePrimarySettings, useUpdatePrimarySettings } from "../../hooks/useSettings";
 import {
   HQ_TASK_TRANSITIONS,
   hqAgentCapabilities,
+  hqAgentCapabilityTags,
   hqAgentTransport,
   hqInternalMessagesForAgent,
   hqMembershipRequestsForRoom,
-  hqRegistryAddAgent,
-  hqRegistryAppendInternalMessage,
-  hqRegistryClearInternalMessages,
-  hqRegistryDecideRoomMembershipWithEvent,
-  hqRegistryRemoveAgent,
-  hqRegistryRemoveContext,
-  hqRegistryRemoveTask,
-  hqRegistryRequestRoomMembership,
-  hqRegistrySetContextStatus,
-  hqRegistrySetTaskStatus,
-  hqRegistryUpsertContext,
-  hqRegistryUpsertTask,
-  hqRegistryRemoveRoom,
-  hqRegistrySetRoomParent,
-  hqRegistryToEditable,
-  hqRegistryUpsertAgent,
-  hqRegistryUpsertRoom,
   hqRoomParentOptions,
   hqRoomRole,
   hqRoomTree,
 } from "../../hq/registry";
+import { useHqRegistryWrite } from "../../hooks/useHqRegistryWrite";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import type {
   HqAgent,
   HqContext,
@@ -69,6 +58,10 @@ const TOP_LEVEL = "";
 const ROOM_ONLY = "";
 const NO_PARENT = msg("Top level");
 const NO_AGENT = msg("Room only");
+const NO_MODERATOR = msg("Host seat");
+// Step 17: the add-contact form offers every contract transport; mcp-seat is the only
+// one with headless dispatch today (the rest are visible phase-2 placeholders).
+const HQ_AGENT_TRANSPORTS: readonly HqAgentTransport[] = ["mcp-seat", "acp", "cli-bridge", "http"];
 
 /**
  * C2: an invitation is filed by the user from the settings page, so the requester is
@@ -156,38 +149,84 @@ function NameField({
 }
 
 /**
+ * A1: the field starts from the contact's effective tags (the built-in per-provider
+ * default when the user set none) and commits a comma-separated edit; clearing it
+ * stores an explicit empty list, which is a real state the capability matcher sees.
+ */
+function TagsField({
+  value,
+  label,
+  onCommit,
+}: {
+  value: readonly string[];
+  label: string;
+  onCommit: (next: readonly string[]) => void;
+}) {
+  const joined = value.join(", ");
+  const [draft, setDraft] = useState(joined);
+  const commit = () => {
+    const next = draft
+      .split(",")
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0);
+    if (next.join(", ") !== joined) onCommit(next);
+  };
+  return (
+    <Input
+      aria-label={label}
+      className="w-44"
+      value={draft}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") commit();
+        if (event.key === "Escape") setDraft(joined);
+      }}
+    />
+  );
+}
+
+/**
  * C2/C3: the HQ contact registry lives in host settings, so a user can rename or remove
  * contacts and rooms, and nest rooms into a tree, without editing JSON. The built-in four
  * contacts stay the fallback.
  */
 export function HqRegistrySettingsPanel() {
   const gt = useGT();
-  const saved = usePrimarySettings((settings) => settings.hqRegistry);
-  const updateSettings = useUpdatePrimarySettings();
-  const registry = hqRegistryToEditable(saved);
+  // Step 5: every edit queues one intent (settings keep replace-the-built-in semantics,
+  // so no materializeBuiltIn here). `editable` stays the raw registry + queued writes.
+  const {
+    editable: registry,
+    error: writeError,
+    submitIntent,
+  } = useHqRegistryWrite(usePrimaryEnvironmentId());
   const tree = hqRoomTree(registry.rooms);
   const [newAgentKey, setNewAgentKey] = useState("");
   const [newAgentName, setNewAgentName] = useState("");
   const [newAgentThread, setNewAgentThread] = useState("");
+  const [newAgentTransport, setNewAgentTransport] = useState<HqAgentTransport>("mcp-seat");
   const addAgent = () => {
     const key = newAgentKey.trim();
     const name = newAgentName.trim();
+    if (key.length === 0 || name.length === 0) return;
     const thread = newAgentThread.trim();
-    if (key.length === 0 || name.length === 0 || thread.length === 0) return;
     const agent: HqAgent = {
       key,
       name,
       shortName: name.slice(0, 1).toUpperCase(),
-      seatThreadId: ThreadId.make(thread),
+      // Step 17: the seat thread is optional — a blank field registers the contact as
+      // unprovisioned and HQ bootstraps its seat automatically on first dispatch.
+      seatThreadId: ThreadId.make(thread.length > 0 ? thread : HQ_UNPROVISIONED_SEAT_THREAD_ID),
       model: "",
       color: "#4a7ba7",
-      transport: "mcp-seat",
+      transport: newAgentTransport,
       admission: "admitted",
     };
-    save(hqRegistryAddAgent(registry, agent));
+    submitIntent({ type: "addAgent", agent });
     setNewAgentKey("");
     setNewAgentName("");
     setNewAgentThread("");
+    setNewAgentTransport("mcp-seat");
   };
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskRoomId, setNewTaskRoomId] = useState(registry.rooms[0]?.id ?? "");
@@ -205,7 +244,7 @@ export function HqRegistrySettingsPanel() {
       status: "proposed",
       ...(newTaskAgentKey.length > 0 ? { agentKey: newTaskAgentKey } : {}),
     };
-    save(hqRegistryUpsertTask(registry, task));
+    submitIntent({ type: "upsertTask", task });
     setNewTaskTitle("");
   };
   const [newContextAgentKey, setNewContextAgentKey] = useState(registry.agents[0]?.key ?? "");
@@ -228,7 +267,7 @@ export function HqRegistrySettingsPanel() {
       ...(workdir.length > 0 ? { workdir } : {}),
       ...(branch.length > 0 ? { branch } : {}),
     };
-    save(hqRegistryUpsertContext(registry, context));
+    submitIntent({ type: "upsertContext", context });
     setNewContextName("");
     setNewContextThread("");
     setNewContextWorkdir("");
@@ -242,16 +281,14 @@ export function HqRegistrySettingsPanel() {
   const newRoomIdTaken = registry.rooms.some((room) => room.id === newRoomId);
   const addRoom = () => {
     if (newRoomId.length === 0 || newRoomIdTaken) return;
-    save(
-      hqRegistryUpsertRoom(
-        registry,
-        buildSubroom(
-          newRoomId,
-          newRoomParent === TOP_LEVEL ? undefined : newRoomParent,
-          newRoomMembers,
-        ),
+    submitIntent({
+      type: "createRoom",
+      room: buildSubroom(
+        newRoomId,
+        newRoomParent === TOP_LEVEL ? undefined : newRoomParent,
+        newRoomMembers,
       ),
-    );
+    });
     setNewRoomName("");
     setNewRoomParent(TOP_LEVEL);
     setNewRoomMembers([]);
@@ -260,7 +297,10 @@ export function HqRegistrySettingsPanel() {
   const invite = (roomId: string) => {
     const agentKey = invitePick[roomId];
     if (!agentKey) return;
-    save(hqRegistryRequestRoomMembership(registry, buildMembershipRequest(roomId, agentKey)));
+    submitIntent({
+      type: "requestRoomMembership",
+      request: buildMembershipRequest(roomId, agentKey),
+    });
     setInvitePick((current) => ({ ...current, [roomId]: "" }));
   };
   const [busFromId, setBusFromId] = useState("");
@@ -284,18 +324,61 @@ export function HqRegistrySettingsPanel() {
       busKind,
       body,
     );
-    save(hqRegistryAppendInternalMessage(registry, message));
+    submitIntent({ type: "appendInternalMessage", message });
     setBusBody("");
-  };
-  const save = (next: ReturnType<typeof hqRegistryToEditable>) => {
-    updateSettings({ hqRegistry: next });
   };
   const busFeed = busFrom
     ? hqInternalMessagesForAgent(registry.internalMessages, busFrom.agentKey)
     : registry.internalMessages.slice().sort((left, right) => right.ts - left.ts);
 
+  // A5: model/profile overrides tune one contact's moderating, so picking a new moderator
+  // resets them (the fields remount from the saved record); the whole triple always
+  // commits as a single setModerator intent because the record is replaced, not merged.
+  const moderatorAgentKey = registry.moderator?.agentKey ?? "";
+  const moderatorAgent = registry.agents.find((agent) => agent.key === moderatorAgentKey);
+  const moderatorSeatState =
+    moderatorAgent === undefined
+      ? "host"
+      : moderatorAgent.seatThreadId === HQ_UNPROVISIONED_SEAT_THREAD_ID
+        ? "auto"
+        : "provisioned";
+  const [moderatorModelDraft, setModeratorModelDraft] = useState(registry.moderator?.model ?? "");
+  const [moderatorPromptProfileDraft, setModeratorPromptProfileDraft] = useState(
+    registry.moderator?.promptProfile ?? "",
+  );
+  const commitModeratorFields = () => {
+    if (moderatorAgentKey.length === 0) return;
+    const model = moderatorModelDraft.trim();
+    const promptProfile = moderatorPromptProfileDraft.trim();
+    if (
+      model === (registry.moderator?.model ?? "") &&
+      promptProfile === (registry.moderator?.promptProfile ?? "")
+    ) {
+      return;
+    }
+    submitIntent({
+      type: "setModerator",
+      agentKey: moderatorAgentKey,
+      ...(model.length > 0 ? { model } : {}),
+      ...(promptProfile.length > 0 ? { promptProfile } : {}),
+    });
+  };
+  const selectModerator = (agentKey: string | null) => {
+    if (agentKey === (registry.moderator?.agentKey ?? null)) return;
+    submitIntent({ type: "setModerator", agentKey });
+  };
+
   return (
     <SettingsPageContainer>
+      {writeError !== null ? (
+        <div
+          role="alert"
+          data-hq-write-error
+          className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+        >
+          {gt("A contact or room change failed to save")}: {writeError}
+        </div>
+      ) : null}
       <SettingsSection id="hq-contacts" title={gt("Contacts")}>
         {registry.agents.length === 0 ? (
           <SettingsRow
@@ -318,26 +401,40 @@ export function HqRegistrySettingsPanel() {
                 " · " +
                 (hqAgentCapabilities(agent).selfEdit === "harness-native"
                   ? gt("Self-edit")
-                  : gt("No self-edit"))
+                  : gt("No self-edit")) +
+                (agent.seatThreadId === HQ_UNPROVISIONED_SEAT_THREAD_ID
+                  ? " · " + gt("Seat auto-provisions")
+                  : "")
               }
               control={
                 <div className="flex items-center gap-2">
                   <NameField
                     label={gt("Contact name") + " " + agent.key}
                     value={agent.name}
-                    onCommit={(name) => save(hqRegistryUpsertAgent(registry, { ...agent, name }))}
+                    onCommit={(name) =>
+                      submitIntent({ type: "addAgent", agent: { ...agent, name } })
+                    }
+                  />
+                  <TagsField
+                    label={gt("Capability tags") + " " + agent.key}
+                    value={hqAgentCapabilityTags(agent)}
+                    onCommit={(capabilityTags) =>
+                      submitIntent({
+                        type: "setCapabilityTags",
+                        agentKey: agent.key,
+                        capabilityTags: [...capabilityTags],
+                      })
+                    }
                   />
                   <HqMachineSelect
                     label={gt("Machine") + " " + agent.key}
                     value={agent.environmentId}
                     onChange={(environmentId) => {
                       const { environmentId: _previous, ...rest } = agent;
-                      save(
-                        hqRegistryUpsertAgent(
-                          registry,
-                          environmentId === undefined ? rest : { ...rest, environmentId },
-                        ),
-                      );
+                      submitIntent({
+                        type: "addAgent",
+                        agent: environmentId === undefined ? rest : { ...rest, environmentId },
+                      });
                     }}
                   />
                   <Button
@@ -345,7 +442,7 @@ export function HqRegistrySettingsPanel() {
                     size="xs"
                     variant="ghost-destructive"
                     aria-label={gt("Remove") + " " + agent.name}
-                    onClick={() => save(hqRegistryRemoveAgent(registry, agent.key))}
+                    onClick={() => submitIntent({ type: "removeAgent", agentKey: agent.key })}
                   >
                     {gt("Remove")}
                   </Button>
@@ -357,7 +454,7 @@ export function HqRegistrySettingsPanel() {
         <SettingsRow
           title={gt("Add contact")}
           description={gt(
-            "Point HQ at any agent that exposes a native thread; it joins every group room.",
+            "Register an agent without restarting: pick a transport and it joins every group room. Provider-instance-backed contacts are dispatchable next round; the seat thread is provisioned automatically.",
           )}
           control={
             <div className="flex items-center gap-2">
@@ -375,10 +472,27 @@ export function HqRegistrySettingsPanel() {
                 value={newAgentName}
                 onChange={(event) => setNewAgentName(event.target.value)}
               />
+              <Select
+                value={newAgentTransport}
+                onValueChange={(value) => setNewAgentTransport(value as HqAgentTransport)}
+              >
+                <SelectTrigger size="sm" className="w-28" aria-label={gt("Contact transport")}>
+                  <SelectValue>
+                    {(value: HqAgentTransport | null) => value ?? "mcp-seat"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {HQ_AGENT_TRANSPORTS.map((transport) => (
+                    <SelectItem key={transport} value={transport}>
+                      {transport}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
               <Input
                 aria-label={gt("Contact thread id")}
                 className="w-56"
-                placeholder={gt("Native thread id")}
+                placeholder={gt("Auto-provisioned if blank")}
                 value={newAgentThread}
                 onChange={(event) => setNewAgentThread(event.target.value)}
               />
@@ -386,16 +500,97 @@ export function HqRegistrySettingsPanel() {
                 type="button"
                 size="xs"
                 variant="secondary"
-                disabled={
-                  newAgentKey.trim().length === 0 ||
-                  newAgentName.trim().length === 0 ||
-                  newAgentThread.trim().length === 0
-                }
+                disabled={newAgentKey.trim().length === 0 || newAgentName.trim().length === 0}
                 onClick={addAgent}
               >
                 {gt("Add")}
               </Button>
             </div>
+          }
+        >
+          {newAgentTransport !== "mcp-seat" ? (
+            <p className="text-xs text-muted-foreground" data-phase2-hint>
+              {gt(
+                "acp, cli-bridge and http contacts speak in rooms through their seat; headless dispatch for them is phase 2, so HQ shows an unsupported-transport notice instead of dispatching silently.",
+              )}
+            </p>
+          ) : null}
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection id="hq-moderator" title={gt("Moderator")}>
+        <SettingsRow
+          title={gt("Moderator contact")}
+          description={gt(
+            "Changing the moderator affects future rounds only; rounds already running keep theirs.",
+          )}
+          control={
+            <div className="flex items-center gap-2">
+              <Select
+                value={moderatorAgentKey}
+                onValueChange={(value) =>
+                  selectModerator(typeof value === "string" && value.length > 0 ? value : null)
+                }
+              >
+                <SelectTrigger size="sm" className="w-44" aria-label={gt("Moderator contact")}>
+                  <SelectValue>
+                    {(value: string | null) =>
+                      !value
+                        ? m(NO_MODERATOR)
+                        : (registry.agents.find((agent) => agent.key === value)?.name ??
+                          m(NO_MODERATOR))
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value={TOP_LEVEL}>{m(NO_MODERATOR)}</SelectItem>
+                  {registry.agents.map((agent) => (
+                    <SelectItem key={agent.key} value={agent.key}>
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Input
+                key={"moderator-model:" + moderatorAgentKey}
+                aria-label={gt("Moderator model")}
+                className="w-36"
+                placeholder={gt("Model override")}
+                disabled={moderatorAgent === undefined}
+                value={moderatorModelDraft}
+                onChange={(event) => setModeratorModelDraft(event.target.value)}
+                onBlur={commitModeratorFields}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitModeratorFields();
+                }}
+              />
+              <Input
+                key={"moderator-profile:" + moderatorAgentKey}
+                aria-label={gt("Moderator prompt profile")}
+                className="w-36"
+                placeholder={gt("Prompt profile")}
+                disabled={moderatorAgent === undefined}
+                value={moderatorPromptProfileDraft}
+                onChange={(event) => setModeratorPromptProfileDraft(event.target.value)}
+                onBlur={commitModeratorFields}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitModeratorFields();
+                }}
+              />
+            </div>
+          }
+        />
+        <SettingsRow
+          title={gt("Moderator seat")}
+          data-moderator-seat={moderatorSeatState}
+          description={
+            moderatorAgent === undefined
+              ? gt(
+                  "The host seat moderates by default; HQ provisions moderator seats automatically.",
+                )
+              : moderatorSeatState === "provisioned"
+                ? gt("Seat thread") + " " + moderatorAgent.seatThreadId
+                : gt("Seat auto-provisions on first use; no manual thread id needed.")
           }
         />
       </SettingsSection>
@@ -444,7 +639,11 @@ export function HqRegistrySettingsPanel() {
                       onValueChange={(value) => {
                         const nextParent =
                           typeof value === "string" && value.length > 0 ? value : null;
-                        save(hqRegistrySetRoomParent(registry, room.id, nextParent));
+                        submitIntent({
+                          type: "setRoomParent",
+                          roomId: room.id,
+                          parentRoomId: nextParent,
+                        });
                       }}
                     >
                       <SelectTrigger
@@ -473,14 +672,16 @@ export function HqRegistrySettingsPanel() {
                     <NameField
                       label={gt("Room name") + " " + room.id}
                       value={room.name}
-                      onCommit={(name) => save(hqRegistryUpsertRoom(registry, { ...room, name }))}
+                      onCommit={(name) =>
+                        submitIntent({ type: "renameRoom", roomId: room.id, name })
+                      }
                     />
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost-destructive"
                       aria-label={gt("Remove") + " " + room.name}
-                      onClick={() => save(hqRegistryRemoveRoom(registry, room.id))}
+                      onClick={() => submitIntent({ type: "removeRoom", roomId: room.id })}
                     >
                       {gt("Remove")}
                     </Button>
@@ -570,14 +771,12 @@ export function HqRegistrySettingsPanel() {
                                 size="xs"
                                 aria-label={gt("Approve") + " " + invitee + " " + room.id}
                                 onClick={() =>
-                                  save(
-                                    hqRegistryDecideRoomMembershipWithEvent(
-                                      registry,
-                                      entry.id,
-                                      "approved",
-                                      Date.now(),
-                                    ),
-                                  )
+                                  submitIntent({
+                                    type: "decideRoomMembership",
+                                    requestId: entry.id,
+                                    state: "approved",
+                                    at: Date.now(),
+                                  })
                                 }
                               >
                                 {gt("Approve")}
@@ -588,14 +787,12 @@ export function HqRegistrySettingsPanel() {
                                 variant="ghost-destructive"
                                 aria-label={gt("Reject") + " " + invitee + " " + room.id}
                                 onClick={() =>
-                                  save(
-                                    hqRegistryDecideRoomMembershipWithEvent(
-                                      registry,
-                                      entry.id,
-                                      "rejected",
-                                      Date.now(),
-                                    ),
-                                  )
+                                  submitIntent({
+                                    type: "decideRoomMembership",
+                                    requestId: entry.id,
+                                    state: "rejected",
+                                    at: Date.now(),
+                                  })
                                 }
                               >
                                 {gt("Reject")}
@@ -739,14 +936,13 @@ export function HqRegistrySettingsPanel() {
                       disabled={HQ_TASK_TRANSITIONS[task.status].length === 0}
                       onValueChange={(value) => {
                         const dispatchRef = taskDispatchRefs[task.id]?.trim();
-                        save(
-                          hqRegistrySetTaskStatus(
-                            registry,
-                            task.id,
-                            value as HqTask["status"],
-                            dispatchRef ? { providerRef: dispatchRef, at: Date.now() } : undefined,
-                          ),
-                        );
+                        submitIntent({
+                          type: "taskAction",
+                          taskId: task.id,
+                          status: value as HqTask["status"],
+                          at: Date.now(),
+                          ...(dispatchRef ? { providerRef: dispatchRef } : {}),
+                        });
                       }}
                     >
                       <SelectTrigger
@@ -773,7 +969,7 @@ export function HqRegistrySettingsPanel() {
                       size="xs"
                       variant="ghost-destructive"
                       aria-label={gt("Remove") + " " + task.title}
-                      onClick={() => save(hqRegistryRemoveTask(registry, task.id))}
+                      onClick={() => submitIntent({ type: "removeTask", taskId: task.id })}
                     >
                       {gt("Remove")}
                     </Button>
@@ -881,13 +1077,11 @@ export function HqRegistrySettingsPanel() {
                     <Select
                       value={context.status}
                       onValueChange={(value) =>
-                        save(
-                          hqRegistrySetContextStatus(
-                            registry,
-                            context.id,
-                            value as HqContext["status"],
-                          ),
-                        )
+                        submitIntent({
+                          type: "setContextStatus",
+                          contextId: context.id,
+                          status: value as HqContext["status"],
+                        })
                       }
                     >
                       <SelectTrigger
@@ -916,7 +1110,7 @@ export function HqRegistrySettingsPanel() {
                       size="xs"
                       variant="ghost-destructive"
                       aria-label={gt("Remove") + " " + context.id}
-                      onClick={() => save(hqRegistryRemoveContext(registry, context.id))}
+                      onClick={() => submitIntent({ type: "removeContext", contextId: context.id })}
                     >
                       {gt("Remove")}
                     </Button>
@@ -1126,7 +1320,8 @@ export function HqRegistrySettingsPanel() {
               disabled={!busFrom}
               aria-label={gt("Clear internal")}
               onClick={() => {
-                if (busFrom) save(hqRegistryClearInternalMessages(registry, busFrom.agentKey));
+                if (busFrom)
+                  submitIntent({ type: "clearInternalMessages", agentKey: busFrom.agentKey });
               }}
             >
               {gt("Clear")}
@@ -1145,18 +1340,7 @@ export function HqRegistrySettingsPanel() {
               type="button"
               size="xs"
               variant="secondary"
-              onClick={() =>
-                save({
-                  agents: [],
-                  rooms: [],
-                  membershipRequests: [],
-                  tasks: [],
-                  contexts: [],
-                  internalMessages: [],
-                  events: [],
-                  observations: [],
-                })
-              }
+              onClick={() => submitIntent({ type: "resetRegistry" })}
             >
               {gt("Reset")}
             </Button>

@@ -21,6 +21,8 @@ export interface HqAgent {
   readonly color: string;
   readonly transport?: HqAgentTransport;
   readonly capabilities?: HqAgentCapabilities;
+  /** Dispatch capability tags; resolveHqRegistry fills the built-in per-provider default when unset. */
+  readonly capabilityTags?: readonly string[];
   readonly admission?: HqAgentAdmission;
   /** The machine this seat runs on when it is not the primary one. */
   readonly environmentId?: string;
@@ -93,6 +95,32 @@ export const HQ_AGENTS: readonly HqAgent[] = [
   },
 ];
 
+/**
+ * Built-in per-provider dispatch capability tags (A1). HQ never auto-probes capabilities:
+ * these are the defaults a fresh contact starts with, and the user may edit them. Keyed by
+ * the built-in contact key; any other (bring-your-own) contact falls back to the generic set.
+ */
+const HQ_BUILT_IN_CAPABILITY_TAGS: Readonly<Record<string, readonly string[]>> = {
+  dsh: ["code", "review", "orchestration"],
+  claude: ["code", "review", "reasoning"],
+  opencode: ["code", "review"],
+  codex: ["code", "review"],
+};
+const HQ_DEFAULT_CAPABILITY_TAGS: readonly string[] = ["code"];
+
+/** A contact's effective dispatch tags: the user's edit, else the built-in per-provider default (A1). */
+export function hqAgentCapabilityTags(agent: HqAgent): readonly string[] {
+  return (
+    agent.capabilityTags ?? HQ_BUILT_IN_CAPABILITY_TAGS[agent.key] ?? HQ_DEFAULT_CAPABILITY_TAGS
+  );
+}
+
+/** Fill a contact's capability tags with the built-in per-provider default when the user set none. */
+function withDefaultCapabilityTags(agent: HqAgent): HqAgent {
+  if (agent.capabilityTags !== undefined) return agent;
+  return { ...agent, capabilityTags: hqAgentCapabilityTags(agent) };
+}
+
 export const HQ_GROUP_ROOM: HqRoom = {
   id: "group",
   kind: "group",
@@ -160,8 +188,9 @@ function hqLedgerView(
 
 /**
  * A saved registry may name a contact that no longer exists (or was never written),
- * so drop direct rooms without a member and rooms that duplicate an id. Anything that
- * leaves no usable room falls back to the built-in registry instead of an empty HQ.
+ * so drop direct rooms without a member, group rooms whose members are all gone, and
+ * rooms that duplicate an id. Anything that leaves no usable room falls back to the
+ * built-in registry instead of an empty HQ.
  */
 export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegistryView {
   const agents = saved && saved.agents.length > 0 ? saved.agents : null;
@@ -171,23 +200,37 @@ export function resolveHqRegistry(saved: HqRegistry | null | undefined): HqRegis
   if (!agents && !rooms) {
     return {
       ...BUILT_IN,
+      agents: BUILT_IN.agents.map(withDefaultCapabilityTags),
       ...ledger(
         new Set(BUILT_IN.rooms.map((room) => room.id)),
         new Set(BUILT_IN.agents.map((agent) => agent.key)),
       ),
     };
   }
-  const resolvedAgents: readonly HqAgent[] = agents ?? HQ_AGENTS;
+  const resolvedAgents: readonly HqAgent[] = (agents ?? HQ_AGENTS).map(withDefaultCapabilityTags);
   const agentKeys = new Set(resolvedAgents.map((agent) => agent.key));
   const seenRoomIds = new Set<string>();
   const resolvedRooms = (rooms ?? HQ_ROOMS).filter((room) => {
     if (room.kind === "direct" && !agentKeys.has(room.agentKey)) return false;
+    // A group whose members are all gone is a ghost of a deleted roster: nobody can ever
+    // post in it again, so it leaves the view instead of haunting the sidebar.
+    if (
+      room.kind === "group" &&
+      room.memberKeys.length > 0 &&
+      room.memberKeys.every((key) => !agentKeys.has(key))
+    ) {
+      return false;
+    }
     if (seenRoomIds.has(room.id)) return false;
     seenRoomIds.add(room.id);
     return true;
   });
   if (resolvedRooms.length === 0)
-    return { ...BUILT_IN, ...ledger(new Set(HQ_ROOMS.map((room) => room.id)), agentKeys) };
+    return {
+      ...BUILT_IN,
+      agents: BUILT_IN.agents.map(withDefaultCapabilityTags),
+      ...ledger(new Set(HQ_ROOMS.map((room) => room.id)), agentKeys),
+    };
   const normalizedRooms = normalizeHqRoomParents(resolvedRooms).map((room) =>
     cleanGroupRoles(room, agentKeys),
   );
@@ -487,11 +530,14 @@ export function hqRegistryRestartRoomSession(registry: HqRegistry, roomId: strin
 }
 
 /** An editable snapshot of what HQ currently shows (saved registry or the built-in one).
- *  The message log, read marks, moderator and join policy travel with it, so saving
- *  the registry forms never wipes what the rooms remember. */
+ *  The message log, read marks, moderator, join policy, the write revision and the markRead
+ *  `at` stamps travel with it: saving the registry forms never wipes what the rooms remember,
+ *  and the write funnel keeps the R11 revision guard and the mark-read landing anchor. */
 export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRegistry {
   const view = resolveHqRegistry(saved);
+  const roomIds = new Set(view.rooms.map((room) => room.id));
   return {
+    ...(saved?.revision === undefined ? {} : { revision: saved.revision }),
     agents: view.agents.map((agent) => ({ ...agent })),
     rooms: view.rooms.map((room) => ({ ...room })),
     membershipRequests: view.membershipRequests.map((request) => ({ ...request })),
@@ -502,6 +548,13 @@ export function hqRegistryToEditable(saved: HqRegistry | null | undefined): HqRe
     observations: view.observations.map((observation) => ({ ...observation })),
     messages: view.messages.map((row) => ({ ...row, mentions: [...row.mentions] })),
     readMarks: { ...view.readMarks },
+    ...(saved?.readMarkAt === undefined
+      ? {}
+      : {
+          readMarkAt: Object.fromEntries(
+            Object.entries(saved.readMarkAt).filter(([roomId]) => roomIds.has(roomId)),
+          ),
+        }),
     ...(view.moderator === undefined ? {} : { moderator: { ...view.moderator } }),
     joinPolicy: view.joinPolicy,
     whitelist: [...view.whitelist],
@@ -595,12 +648,14 @@ export {
   hqEventsForRoom,
   hqObservationsForThread,
   hqRegistryAppendEvent,
+  hqRegistryAppendInternalMessage,
   hqRegistryAppendObservation,
   hqRegistryDecideRoomMembership,
   hqRegistryDecideRoomMembershipWithEvent,
   hqRegistryRemoveObservation,
   hqRegistryRequestRoomMembership,
   hqRegistrySetTaskStatus,
+  hqRegistryUpsertTask,
   hqRoomLatestSeq,
   hqRoomCanDispatch,
   hqRoomRole,
@@ -622,16 +677,6 @@ export function hqMembershipRequestsForRoom(
   return requests
     .filter((request) => request.roomId === roomId)
     .sort((left, right) => rank[left.state] - rank[right.state] || left.ts - right.ts);
-}
-
-export function hqRegistryUpsertTask(registry: HqRegistry, task: HqTask): HqRegistry {
-  const exists = registry.tasks.some((current) => current.id === task.id);
-  return {
-    ...registry,
-    tasks: exists
-      ? registry.tasks.map((current) => (current.id === task.id ? task : current))
-      : [...registry.tasks, task],
-  };
 }
 
 export function hqRegistryRemoveTask(registry: HqRegistry, id: string): HqRegistry {
@@ -702,24 +747,6 @@ export function hqInternalMessagesForAgent(
   return messages
     .filter((message) => message.agentKey === agentKey)
     .sort((left, right) => right.ts - left.ts);
-}
-
-/**
- * Append one internal message, keeping the bus inside a single identity. Traffic is
- * dropped (registry unchanged) unless the sender is an instance of the owning identity
- * and, for a directed message, the recipient is another instance of the same identity.
- */
-export function hqRegistryAppendInternalMessage(
-  registry: HqRegistry,
-  message: HqInternalMessage,
-): HqRegistry {
-  const from = registry.contexts.find((context) => context.id === message.fromContextId);
-  if (!from || from.agentKey !== message.agentKey) return registry;
-  if (message.toContextId !== undefined) {
-    const to = registry.contexts.find((context) => context.id === message.toContextId);
-    if (!to || to.agentKey !== message.agentKey) return registry;
-  }
-  return { ...registry, internalMessages: [...registry.internalMessages, message] };
 }
 
 /** Forget one identity's whole internal bus (e.g. after a hand-off or drain). */
