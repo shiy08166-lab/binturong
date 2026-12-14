@@ -1,4 +1,5 @@
 import {
+  HQ_CROSS_REVIEW_ROW_PREFIX,
   HQ_FOLLOW_UP_ROW_PREFIX,
   type HqMessageSetting,
   type HqRegistry,
@@ -59,7 +60,12 @@ export const hqFollowUpTargets = (registry: HqRegistry): ReadonlyArray<HqFollowU
   // A reminder is not activity: counting it would move the wait's start forward on every step.
   const lastRow = new Map<string, number>();
   for (const row of registry.messages ?? []) {
-    if (row.id.startsWith(HQ_FOLLOW_UP_ROW_PREFIX)) continue;
+    if (
+      row.id.startsWith(HQ_FOLLOW_UP_ROW_PREFIX) ||
+      row.id.startsWith(HQ_CROSS_REVIEW_ROW_PREFIX)
+    ) {
+      continue;
+    }
     if (row.createdAt > (lastRow.get(row.roomId) ?? 0)) lastRow.set(row.roomId, row.createdAt);
   }
   const roomName = (roomId: string): string =>

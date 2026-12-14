@@ -1,10 +1,41 @@
-import { HQ_FOLLOW_UP_ROW_PREFIX, hqMessagesForRoom, hqUnreadMentions } from "@t3tools/contracts";
+import { msg } from "gt-react";
+import {
+  HQ_CROSS_REVIEW_ROW_PREFIX,
+  HQ_FOLLOW_UP_ROW_PREFIX,
+  hqMessagesForRoom,
+  hqUnreadMentions,
+} from "@t3tools/contracts";
 
+import { m } from "../i18n/messages";
 import { unreadAttention } from "./chat";
 import type { HqRegistryView } from "./registry";
 
 /** Why something waits for the user. */
-export type HqInboxKind = "mention" | "attention" | "approval" | "failed" | "join";
+export type HqInboxKind = "mention" | "attention" | "approval" | "failed" | "join" | "review";
+
+/** Attention row prefixes the cross-review pipeline (t31) raises; each names the task it is about. */
+const REVIEW_ROW_PREFIXES = [
+  "hq-review-unresolved:",
+  "hq-review-unclear:",
+  "hq-review-fix-stopped:",
+] as const;
+
+/** The cross-review row prefix a message id starts with, or null for any other row. */
+function hqReviewRowPrefix(messageId: string): (typeof REVIEW_ROW_PREFIXES)[number] | null {
+  return REVIEW_ROW_PREFIXES.find((prefix) => messageId.startsWith(prefix)) ?? null;
+}
+
+/** Inbox title for a cross-review attention row, naming the task it is about. */
+function hqReviewTitle(prefix: (typeof REVIEW_ROW_PREFIXES)[number], title: string): string {
+  switch (prefix) {
+    case "hq-review-unresolved:":
+      return m(msg("Cross-review unresolved: {title}"), { title });
+    case "hq-review-unclear:":
+      return m(msg("Review verdict unrecognized: {title}"), { title });
+    case "hq-review-fix-stopped:":
+      return m(msg("Fix task not finished: {title}"), { title });
+  }
+}
 
 /**
  * One thing that waits for the user. Every item is derived from the registry, so it
@@ -53,8 +84,13 @@ export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
 
   for (const room of registry.rooms) {
     const rows = hqMessagesForRoom(registry.messages, room.id);
-    // A reminder is not activity: it must not restart the wait of a task aged by the room.
-    const activity = rows.filter((row) => !row.id.startsWith(HQ_FOLLOW_UP_ROW_PREFIX));
+    // A reminder or a cross-review bookkeeping row is not activity: it must not restart the
+    // wait of a task aged by the room.
+    const activity = rows.filter(
+      (row) =>
+        !row.id.startsWith(HQ_FOLLOW_UP_ROW_PREFIX) &&
+        !row.id.startsWith(HQ_CROSS_REVIEW_ROW_PREFIX),
+    );
     lastActivity.set(room.id, activity.at(-1)?.createdAt ?? 0);
     const mentions = hqUnreadMentions(registry.messages, registry.readMarks, room.id);
     const mentioned = new Set(mentions.map((row) => row.id));
@@ -71,6 +107,20 @@ export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
     for (const row of unreadAttention(rows, registry.readMarks, room.id)) {
       // A row that both mentions the user and escalates is one thing to read, not two.
       if (mentioned.has(row.id)) continue;
+      const review = hqReviewRowPrefix(row.id);
+      if (review !== null) {
+        const taskTitle = registry.tasks.find(
+          (task) => task.id === row.id.slice(review.length),
+        )?.title;
+        items.push({
+          id: `review:${row.id}`,
+          kind: "review",
+          roomId: room.id,
+          title: hqReviewTitle(review, taskTitle ?? row.body),
+          createdAt: row.createdAt,
+        });
+        continue;
+      }
       items.push({
         id: `attention:${row.id}`,
         kind: "attention",

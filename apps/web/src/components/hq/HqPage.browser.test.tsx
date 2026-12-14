@@ -515,3 +515,24 @@ it("a direct room whose contact has no session yet says so and stays closed", as
     true,
   );
 });
+
+it("the cross-review switch in Manage files setRoomCrossReview for its group room, without a confirm", async () => {
+  await using screen = await renderGroupPage();
+  const manage = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === m(msg("Manage")),
+  );
+  expect(manage).toBeTruthy();
+  await userEvent.click(manage!);
+
+  const toggle = screen.container.querySelector<HTMLInputElement>(
+    '[data-hq-cross-review-room="group"]',
+  );
+  // Omitted means on.
+  expect(toggle?.checked).toBe(true);
+  await userEvent.click(toggle!);
+  expect(intentsOf("setRoomCrossReview")).toEqual([
+    { type: "setRoomCrossReview", roomId: "group", enabled: false },
+  ]);
+  // No dialog: turning it off is immediate.
+  expect(screen.container.querySelector("[data-hq-task-confirm]")).toBeNull();
+});

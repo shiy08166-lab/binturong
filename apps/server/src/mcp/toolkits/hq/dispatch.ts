@@ -396,6 +396,8 @@ const make = Effect.gen(function* () {
               ...running,
               ...(prepared.branch !== null ? { branch: prepared.branch } : {}),
               ...(prepared.worktreePath !== null ? { worktreePath: prepared.worktreePath } : {}),
+              // t31: record the model that actually runs so cross-review can prefer another family.
+              model: resolved.modelSelection.model,
             },
             now,
           );

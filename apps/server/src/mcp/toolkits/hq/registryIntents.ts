@@ -234,6 +234,18 @@ const applyIntent = (
       return Effect.succeed(intentPlan({ ...registry, joinPolicy: intent.policy }, ""));
     case "setWhitelist":
       return Effect.succeed(intentPlan({ ...registry, whitelist: [...intent.keys] }, ""));
+    case "setRoomCrossReview": {
+      const room = registry.rooms.find((candidate) => candidate.id === intent.roomId);
+      if (room === undefined) return Effect.fail(invalidRequest(`unknown room ${intent.roomId}`));
+      if (room.kind !== "group") {
+        return Effect.fail(invalidRequest("cross-review applies to group rooms only"));
+      }
+      // Omitted means on, so enabling drops the field instead of storing `true`.
+      const { crossReview, ...rest } = room;
+      const next = intent.enabled ? rest : { ...rest, crossReview: false };
+      void crossReview;
+      return Effect.succeed(intentPlan(hqRegistryUpsertRoom(registry, next), intent.roomId));
+    }
     case "resetRegistry":
       // Mirrors the settings panel's "Reset": the saved contacts and rooms are cleared
       // wholesale so HQ falls back to the built-in directory on the next read. The write

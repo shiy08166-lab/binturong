@@ -96,6 +96,7 @@ import {
   layer as HqModeratorReactorLayer,
 } from "./orchestration-v2/HqModeratorReactor.ts";
 import * as HqFollowUpReactor from "./orchestration-v2/HqFollowUpReactor.ts";
+import * as HqCrossReviewReactor from "./orchestration-v2/HqCrossReviewReactor.ts";
 import { layer as hqRegistryEventsLayer } from "./mcp/toolkits/hq/registryEvents.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -766,6 +767,22 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(HqFollowUpReactor.layer)),
+  // t31: finished group tasks are cross-reviewed by another model family; the pipeline
+  // dispatches its review and fix steps through HqDispatch like AC-24 direct tasks.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqCrossReviewReactor.HqCrossReviewReactor;
+      yield* service.start();
+    }),
+  ).pipe(
+    Layer.provide(HqCrossReviewReactor.layer),
+    Layer.provide(
+      HqDispatch.layer.pipe(
+        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      ),
+    ),
+    Layer.provide(RuntimeLayer.layerProjectService),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

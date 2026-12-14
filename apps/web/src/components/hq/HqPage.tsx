@@ -716,6 +716,9 @@ export function HqPage({ roomId }: { roomId: string }) {
                 onSetModerator={setModerator}
                 onSetJoinPolicy={(policy) => submitIntent({ type: "setJoinPolicy", policy })}
                 onSetWhitelist={(keys) => submitIntent({ type: "setWhitelist", keys })}
+                onSetRoomCrossReview={(roomId, enabled) =>
+                  submitIntent({ type: "setRoomCrossReview", roomId, enabled })
+                }
               />
             }
             now={now}

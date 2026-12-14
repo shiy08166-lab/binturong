@@ -207,6 +207,17 @@ export function applyHqIntent(
       return { ...registry, joinPolicy: intent.policy };
     case "setWhitelist":
       return { ...registry, whitelist: intent.keys };
+    case "setRoomCrossReview": {
+      // Mirrors the server reducer: group rooms only, and enabling drops the field (omitted = on).
+      const room = registry.rooms.find((candidate) => candidate.id === intent.roomId);
+      if (!room || room.kind !== "group") return registry;
+      const { crossReview, ...rest } = room;
+      void crossReview;
+      return hqRegistryUpsertRoom(
+        registry,
+        intent.enabled ? rest : { ...rest, crossReview: false },
+      );
+    }
     case "resetRegistry":
       return {
         ...EMPTY_HQ_REGISTRY,

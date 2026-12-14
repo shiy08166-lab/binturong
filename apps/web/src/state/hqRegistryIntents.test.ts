@@ -137,6 +137,21 @@ describe("applyHqIntent", () => {
     expect(renamed).toEqual(base);
   });
 
+  it("setRoomCrossReview stores false and drops the field again when re-enabled", () => {
+    const off = applyHqIntent(base, {
+      type: "setRoomCrossReview",
+      roomId: "room-1",
+      enabled: false,
+    });
+    expect(off.rooms[0]).toMatchObject({ kind: "group", crossReview: false });
+    const on = applyHqIntent(off, { type: "setRoomCrossReview", roomId: "room-1", enabled: true });
+    expect(on.rooms[0]).not.toHaveProperty("crossReview");
+    // Unknown rooms are a no-op, like renameRoom.
+    expect(
+      applyHqIntent(base, { type: "setRoomCrossReview", roomId: "ghost", enabled: false }),
+    ).toEqual(base);
+  });
+
   it("restartRoomSession mints through the artifact or the registry helper", () => {
     const restarted = applyHqIntent(base, { type: "restartRoomSession", roomId: "room-1" });
     expect(restarted.rooms[0]?.threadId).not.toBe(base.rooms[0]?.threadId);

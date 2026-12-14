@@ -102,6 +102,53 @@ describe("hqInboxItems", () => {
     expect(summary(hqInboxItems(view))).toEqual(["attention:e1", "mention:e2"]);
   });
 
+  it("names the task for each cross-review attention row instead of a generic title", () => {
+    const view = saved(
+      [
+        row({
+          id: "hq-review-unresolved:t1",
+          body: "Cross-review could not reach consensus",
+          kind: "system",
+          attention: true,
+          authorKey: "system",
+        }),
+        row({
+          id: "hq-review-unclear:r2",
+          body: "The review verdict could not be parsed",
+          kind: "system",
+          attention: true,
+          authorKey: "system",
+        }),
+        row({
+          id: "hq-review-fix-stopped:f1",
+          body: "Fix stopped early",
+          kind: "system",
+          attention: true,
+          authorKey: "system",
+        }),
+      ],
+      {
+        tasks: [
+          task({ id: "t1", title: "Build the thing", status: "done" }),
+          task({ id: "f1", title: "Repair the thing", status: "done" }),
+        ],
+      },
+    );
+    const items = hqInboxItems(view);
+    expect(summary(items)).toEqual([
+      "review:hq-review-fix-stopped:f1",
+      "review:hq-review-unclear:r2",
+      "review:hq-review-unresolved:t1",
+    ]);
+    expect(items.map((item) => item.title)).toEqual([
+      "Fix task not finished: Repair the thing",
+      // No task row for the unclear review: the row body stands in.
+      "Review verdict unrecognized: The review verdict could not be parsed",
+      "Cross-review unresolved: Build the thing",
+    ]);
+    expect(items.every((item) => item.kind === "review")).toBe(true);
+  });
+
   it("waits on tasks that need a decision and on failed ones, on nothing else", () => {
     const view = saved([], {
       tasks: [

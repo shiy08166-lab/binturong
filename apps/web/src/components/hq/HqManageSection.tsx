@@ -1,7 +1,7 @@
 import { msg, T } from "gt-react";
 import { m } from "../../i18n/messages";
 
-import type { HqJoinPolicy } from "@t3tools/contracts";
+import { hqRoomCrossReviewEnabled, type HqJoinPolicy } from "@t3tools/contracts";
 
 import type { HqRegistryView } from "../../hq/registry";
 import { HqRegistrySettingsPanel } from "../settings/HqRegistrySettings";
@@ -19,8 +19,11 @@ export function HqManageSection(props: {
   readonly onSetModerator: (agentKey: string | undefined) => void;
   readonly onSetJoinPolicy: (policy: HqJoinPolicy) => void;
   readonly onSetWhitelist: (keys: readonly string[]) => void;
+  /** Turns cross-review on or off for one group room (t31). */
+  readonly onSetRoomCrossReview?: (roomId: string, enabled: boolean) => void;
 }) {
-  const { registry, onSetModerator, onSetJoinPolicy, onSetWhitelist } = props;
+  const { registry, onSetModerator, onSetJoinPolicy, onSetWhitelist, onSetRoomCrossReview } = props;
+  const groupRooms = registry.rooms.filter((room) => room.kind === "group");
   return (
     <>
       <section className="flex flex-col gap-2 px-2 pt-2 pb-1" data-hq-manage-moderator>
@@ -111,6 +114,31 @@ export function HqManageSection(props: {
                   data-hq-whitelist-entry={agent.key}
                 />
                 <span className="truncate">{agent.name}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : null}
+        {groupRooms.length > 0 && onSetRoomCrossReview !== undefined ? (
+          <fieldset className="flex flex-col gap-1 text-xs" data-hq-cross-review>
+            <legend className="text-muted-foreground">
+              <T>Cross-review</T>
+            </legend>
+            <p className="text-muted-foreground text-2xs leading-4">
+              <T>
+                When a task finishes, a contact from another model family reviews it; at most 2
+                rounds. When off, a finished task counts as settled.
+              </T>
+            </p>
+            {groupRooms.map((room) => (
+              <label key={room.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  checked={hqRoomCrossReviewEnabled(room)}
+                  onChange={(event) => onSetRoomCrossReview(room.id, event.target.checked)}
+                  data-hq-cross-review-room={room.id}
+                />
+                <span className="truncate">{room.name}</span>
               </label>
             ))}
           </fieldset>

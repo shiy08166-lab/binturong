@@ -18,8 +18,11 @@ import {
   hqRoomModeratorKey,
   type HqJoinPolicy,
   type HqMessageSetting,
+  type HqReviewFinding,
+  type HqReviewVerdict,
 } from "@t3tools/contracts";
 
+import { hqCrossReviewCard, hqTaskKind, type HqCrossReviewCard } from "../../hq/crossReview";
 import { hqTaskStatusLabel, retractableRecords, taskForRow } from "../../hq/chat";
 import {
   hqTasksForRoom,
@@ -66,6 +69,38 @@ const ACTION_LABELS: Readonly<Record<NonNullable<HqMessageSetting["action"]>, st
 };
 
 const ARCHIVE_SEARCH_LABEL = msg("Search the room log");
+
+/** Verdict chip text of a cross-review consensus card. */
+const REVIEW_VERDICT_LABELS: Readonly<Record<HqReviewVerdict, string>> = {
+  pending: msg("In review"),
+  approve: msg("Approved"),
+  request_changes: msg("Changes requested"),
+  unresolved: msg("No consensus"),
+  skipped: msg("Not re-reviewed"),
+};
+
+/** Severity chip text of a cross-review finding. */
+const REVIEW_SEVERITY_LABELS: Readonly<Record<HqReviewFinding["severity"], string>> = {
+  blocker: msg("Blocker"),
+  major: msg("Major"),
+  minor: msg("Minor"),
+};
+
+/** Kind badge text of a pipeline task, with its round when it has one. */
+function hqPipelineKindLabel(task: HqTask): string | null {
+  const kind = hqTaskKind(task);
+  if (kind === "review") {
+    return task.reviewRound === undefined
+      ? m(msg("Review"))
+      : m(msg("Review, round {round}"), { round: task.reviewRound });
+  }
+  if (kind === "fix") {
+    return task.reviewRound === undefined
+      ? m(msg("Fix"))
+      : m(msg("Fix, round {round}"), { round: task.reviewRound });
+  }
+  return null;
+}
 
 /** A pending dangerous task action, held until its confirm dialog resolves. */
 type HqTaskConfirm = { readonly kind: "cancel" | "reassign"; readonly task: HqTask };
@@ -203,6 +238,12 @@ export function HqDetailsPane(props: {
     const attempt = task.attempt ?? 1;
     const retryLabel = task.retryOf === undefined ? undefined : hqTaskRefLabel(task.retryOf, tasks);
     const dependsOn = task.dependsOn ?? [];
+    const originLabel =
+      task.reviewOf !== undefined
+        ? gt("Review of {title}", { title: hqTaskRefLabel(task.reviewOf, tasks) })
+        : task.fixFor !== undefined
+          ? gt("Fix for {title}", { title: hqTaskRefLabel(task.fixFor, tasks) })
+          : undefined;
     return (
       <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-2 text-2xs" data-hq-task-meta>
         <span data-hq-task-attempt={attempt}>
@@ -230,6 +271,108 @@ export function HqDetailsPane(props: {
               via <Var>{task.dispatchOrigin}</Var>
             </T>
           </span>
+        ) : null}
+        {originLabel !== undefined ? (
+          <span data-hq-task-pipeline-origin={task.reviewOf ?? task.fixFor}>{originLabel}</span>
+        ) : null}
+      </div>
+    );
+  };
+
+  /** The consensus card stored on an implementation task (t31), or null when it has none. */
+  const crossReviewCard = (task: HqTask) => {
+    const card: HqCrossReviewCard | null = hqCrossReviewCard(task, registry);
+    if (card === null) return null;
+    const verdictVariant =
+      card.verdict === "approve"
+        ? "success"
+        : card.verdict === "unresolved"
+          ? "destructive"
+          : card.verdict === "pending"
+            ? "info"
+            : "secondary";
+    const route =
+      card.reviewer === null
+        ? gt("Implementer: {name} ({family})", {
+            name: card.implementer.name,
+            family: card.implementer.family,
+          })
+        : gt(
+            "Implementer: {implementerName} ({implementerFamily}) → Reviewer: {reviewerName} ({reviewerFamily})",
+            {
+              implementerName: card.implementer.name,
+              implementerFamily: card.implementer.family,
+              reviewerName: card.reviewer.name,
+              reviewerFamily: card.reviewer.family,
+            },
+          );
+    return (
+      <div
+        className="mt-1 flex flex-col gap-1 rounded-md border px-2 py-1.5 text-xs"
+        data-hq-review-card={card.taskId}
+        data-hq-review-verdict={card.verdict}
+      >
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="text-muted-foreground text-2xs font-medium tracking-wide uppercase">
+            <T>Consensus</T>
+          </span>
+          <Badge size="sm" variant={verdictVariant} data-hq-review-verdict-chip>
+            {m(REVIEW_VERDICT_LABELS[card.verdict])}
+          </Badge>
+          <span className="text-muted-foreground text-2xs" data-hq-review-rounds={card.rounds}>
+            <T>
+              Round <Var>{card.rounds}</Var>/2
+            </T>
+          </span>
+          {card.sameFamily ? (
+            <Badge size="sm" variant="warning" data-hq-review-same-family>
+              <T>Same-family review</T>
+            </Badge>
+          ) : null}
+        </div>
+        <p className="text-muted-foreground truncate" data-hq-review-route>
+          {route}
+        </p>
+        {card.summary.length > 0 ? (
+          <p className="text-xs" data-hq-review-summary>
+            {card.summary}
+          </p>
+        ) : null}
+        {card.findings.length > 0 ? (
+          <ul className="flex flex-col gap-0.5" data-hq-review-findings>
+            {card.findings.map((finding) => (
+              <li key={`${finding.severity}-${finding.title}`} className="flex items-start gap-1">
+                <Badge
+                  size="sm"
+                  variant={finding.severity === "blocker" ? "destructive" : "secondary"}
+                  data-hq-review-severity={finding.severity}
+                >
+                  {m(REVIEW_SEVERITY_LABELS[finding.severity])}
+                </Badge>
+                <span className="min-w-0 flex-1 break-words">
+                  {finding.title}
+                  {finding.detail.length > 0 ? `: ${finding.detail}` : ""}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {card.linked.length > 0 ? (
+          <div className="flex flex-wrap gap-1" data-hq-review-linked>
+            {card.linked.map((linked) => (
+              <Button
+                key={linked.id}
+                type="button"
+                size="micro"
+                variant="outline"
+                onClick={() => onPickTask(linked)}
+                title={linked.title}
+                data-hq-review-linked-task={linked.id}
+              >
+                {hqPipelineKindLabel(linked) ?? linked.title}
+              </Button>
+            ))}
+          </div>
         ) : null}
       </div>
     );
@@ -472,6 +615,7 @@ export function HqDetailsPane(props: {
             {tree.map(({ task, depth }) => {
               const agent = registry.agents.find((a) => a.key === task.agentKey);
               const isolated = task.branch !== undefined || task.worktreePath !== undefined;
+              const pipelineKind = hqPipelineKindLabel(task);
               return (
                 <div
                   key={task.id}
@@ -500,6 +644,15 @@ export function HqDetailsPane(props: {
                       >
                         {hqTaskStatusLabel(task.status)}
                       </Badge>
+                      {pipelineKind !== null ? (
+                        <Badge
+                          size="sm"
+                          variant={hqTaskKind(task) === "review" ? "info" : "warning"}
+                          data-hq-task-kind={hqTaskKind(task)}
+                        >
+                          {pipelineKind}
+                        </Badge>
+                      ) : null}
                       {isolated ? (
                         <Badge size="sm" variant="info" data-hq-task-isolated>
                           <T>Isolated thread / worktree</T>
@@ -530,6 +683,7 @@ export function HqDetailsPane(props: {
                     </Button>
                   ) : null}
                   {taskActions(task)}
+                  {crossReviewCard(task)}
                 </div>
               );
             })}

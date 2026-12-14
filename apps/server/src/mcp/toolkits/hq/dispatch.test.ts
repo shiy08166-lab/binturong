@@ -238,6 +238,9 @@ describe("HQ headless dispatch lifecycle (Step 8, KD3)", () => {
       expect(persisted.providerRef).toBe(String(childThreadId));
       expect(persisted.branch).toBe(`hq/${String(childThreadId)}`);
       expect(persisted.worktreePath).toBe(`/wt/${String(childThreadId)}`);
+      // The resolved model rides the same locked write so reviewers can audit
+      // which model actually ran the task (t31 cross-review).
+      expect(persisted.model).toBe("gpt-6-astra");
     }),
   );
 

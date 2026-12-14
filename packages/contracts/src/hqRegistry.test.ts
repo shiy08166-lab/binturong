@@ -15,6 +15,7 @@ import {
   type HqInternalMessageSetting,
   type HqMessageSetting,
   type HqRegistry as HqRegistryType,
+  type HqRoomSetting,
   hqMembershipAutoDecision,
   hqMessagesBeyondCap,
   hqMessagesForRoom,
@@ -28,6 +29,7 @@ import {
   hqRegistrySetMessageDelivery,
   hqRegistrySetTaskStatus,
   hqRegistryUpsertTask,
+  hqRoomCrossReviewEnabled,
   hqRoomDispatchTargets,
   hqRoomModeratorKey,
   hqRoomMutedAgentKeys,
@@ -378,6 +380,159 @@ describe("HqTaskSetting additive fields (Step 2)", () => {
     expect(registry.tasks.filter((current) => current.id === "t")).toHaveLength(1);
     expect(registry.tasks.find((current) => current.id === "t")?.dependsOn).toEqual(["A"]);
     expect(registry.tasks.find((current) => current.id === "t")?.title).toBe("T2");
+  });
+});
+
+describe("HqTaskSetting cross-review fields (t31)", () => {
+  it("hqRoomCrossReviewEnabled: group rooms default on, direct rooms never, explicit false wins", () => {
+    const group = (crossReview?: boolean): HqRoomSetting => {
+      const room = decodeRegistry(baseRegistry).rooms.find(
+        (candidate) => candidate.kind === "group",
+      );
+      if (room === undefined) throw new Error("fixture has no group room");
+      const { crossReview: _dropped, ...rest } = room;
+      return crossReview === undefined ? (rest as HqRoomSetting) : { ...rest, crossReview };
+    };
+    expect(hqRoomCrossReviewEnabled(group())).toBe(true);
+    expect(hqRoomCrossReviewEnabled(group(true))).toBe(true);
+    expect(hqRoomCrossReviewEnabled(group(false))).toBe(false);
+    const direct = decodeRegistry(baseRegistry).rooms.find(
+      (candidate) => candidate.kind === "direct",
+    );
+    if (direct === undefined) throw new Error("fixture has no direct room");
+    expect(hqRoomCrossReviewEnabled(direct)).toBe(false);
+  });
+
+  it("decodes an old task row with none of the cross-review fields, leaving them absent", () => {
+    const decoded = decodeTask({ id: "t1", title: "Old", roomId: "room-1", status: "proposed" });
+    expect(decoded.kind).toBeUndefined();
+    expect(decoded.reviewOf).toBeUndefined();
+    expect(decoded.fixFor).toBeUndefined();
+    expect(decoded.reviewRound).toBeUndefined();
+    expect(decoded.model).toBeUndefined();
+    expect(decoded.review).toBeUndefined();
+  });
+
+  it("round-trips a review task linked to its implementation task and a consensus card", () => {
+    const decoded = decodeTask({
+      id: "r1",
+      title: "Review t-impl",
+      roomId: "room-1",
+      status: "done",
+      kind: "review",
+      reviewOf: "t-impl",
+      reviewRound: 1,
+      model: "gpt-6-astra",
+      review: {
+        verdict: "request_changes",
+        rounds: 1,
+        reviewerKey: "codex",
+        families: ["kimi", "openai"],
+        summary: "Two findings.",
+        findings: [
+          {
+            severity: "blocker",
+            title: "Off by one",
+            detail: "Loop skips index 0.",
+            evidence: "src/a.ts:12",
+          },
+          { severity: "minor", title: "Naming", detail: "Prefer `count`." },
+        ],
+        taskIds: ["r1"],
+        updatedAt: 7,
+      },
+    });
+    expect(decoded.kind).toBe("review");
+    expect(decoded.reviewOf).toBe("t-impl");
+    expect(decoded.reviewRound).toBe(1);
+    expect(decoded.model).toBe("gpt-6-astra");
+    expect(decoded.review?.verdict).toBe("request_changes");
+    expect(decoded.review?.findings[0]?.evidence).toBe("src/a.ts:12");
+    expect(decoded.review?.findings[1]?.evidence).toBeUndefined();
+    const encoded = encodeTask(decoded);
+    expect(encoded).toMatchObject({
+      kind: "review",
+      reviewOf: "t-impl",
+      reviewRound: 1,
+      model: "gpt-6-astra",
+    });
+    expect(decodeTask(encoded)).toEqual(decoded);
+  });
+
+  it("rejects an unknown kind, an unknown verdict, an unknown severity, and a blank finding title", () => {
+    const base = { id: "t3", title: "Bad", roomId: "room-1", status: "proposed" };
+    expect(() => decodeUnknownTask({ ...base, kind: "deploy" })).toThrow();
+    expect(() =>
+      decodeUnknownTask({
+        ...base,
+        review: {
+          verdict: "ship_it",
+          rounds: 0,
+          summary: "",
+          findings: [],
+          taskIds: [],
+          updatedAt: 0,
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownTask({
+        ...base,
+        review: {
+          verdict: "approve",
+          rounds: 1,
+          summary: "ok",
+          findings: [{ severity: "cosmetic", title: "x", detail: "" }],
+          taskIds: [],
+          updatedAt: 0,
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      decodeUnknownTask({
+        ...base,
+        review: {
+          verdict: "approve",
+          rounds: 1,
+          summary: "ok",
+          findings: [{ severity: "minor", title: "   ", detail: "" }],
+          taskIds: [],
+          updatedAt: 0,
+        },
+      }),
+    ).toThrow();
+  });
+
+  it("preserves kind/reviewOf/review through hqRegistryUpsertTask insert and replace", () => {
+    let registry = decodeRegistry(baseRegistry);
+    const review = {
+      verdict: "pending" as const,
+      rounds: 0,
+      summary: "",
+      findings: [],
+      taskIds: [],
+      updatedAt: 0,
+    };
+    const task = decodeTask({
+      id: "t-impl",
+      title: "Impl",
+      roomId: "room-1",
+      status: "done",
+      kind: "implementation",
+      review,
+    });
+    registry = hqRegistryUpsertTask(registry, task);
+    const stored = registry.tasks.find((current) => current.id === "t-impl");
+    expect(stored?.kind).toBe("implementation");
+    expect(stored?.review?.verdict).toBe("pending");
+    registry = hqRegistryUpsertTask(registry, {
+      ...task,
+      review: { ...review, verdict: "approve", rounds: 1, reviewerKey: "codex" },
+    });
+    expect(registry.tasks.filter((current) => current.id === "t-impl")).toHaveLength(1);
+    expect(registry.tasks.find((current) => current.id === "t-impl")?.review?.reviewerKey).toBe(
+      "codex",
+    );
   });
 });
 

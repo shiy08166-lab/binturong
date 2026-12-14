@@ -293,3 +293,122 @@ it("reports archive misses instead of staying silent", async () => {
   );
   expect(screen.container.querySelectorAll("[data-hq-archive-hit]").length).toBe(0);
 });
+
+it("badges pipeline tasks with their kind and round and names the task they belong to", async () => {
+  await using screen = await renderPane({
+    registry: registry({
+      tasks: [
+        ...tasks,
+        task({ id: "p-impl", title: "Ship the feature", agentKey: "dsh", status: "done" }),
+        task({
+          id: "p-review",
+          title: "Review Ship the feature",
+          kind: "review",
+          reviewOf: "p-impl",
+          reviewRound: 1,
+          agentKey: "claude",
+          status: "done",
+        }),
+        task({
+          id: "p-fix",
+          title: "Fix Ship the feature",
+          kind: "fix",
+          fixFor: "p-impl",
+          reviewRound: 1,
+          agentKey: "dsh",
+          status: "running",
+        }),
+      ],
+    }),
+  });
+  const container = screen.container;
+  const review = container.querySelector('[data-hq-task="p-review"]');
+  expect(review?.querySelector('[data-hq-task-kind="review"]')?.textContent).toContain("Review");
+  expect(review?.querySelector('[data-hq-task-kind="review"]')?.textContent).toContain("1");
+  expect(review?.querySelector("[data-hq-task-pipeline-origin]")?.textContent).toContain(
+    "Ship the feature",
+  );
+  const fix = container.querySelector('[data-hq-task="p-fix"]');
+  expect(fix?.querySelector('[data-hq-task-kind="fix"]')?.textContent).toContain("Fix");
+  expect(fix?.querySelector("[data-hq-task-pipeline-origin]")?.textContent).toContain(
+    "Ship the feature",
+  );
+  // Plain tasks carry neither the pipeline badge nor an origin line.
+  const plain = container.querySelector('[data-hq-task="t-build"]');
+  expect(plain?.querySelector("[data-hq-task-kind]")).toBeNull();
+  expect(plain?.querySelector("[data-hq-task-pipeline-origin]")).toBeNull();
+});
+
+it("renders the consensus card under an implementation task and links its pipeline tasks", async () => {
+  const picked: string[] = [];
+  await using screen = await renderPane({
+    handlers: { onPickTask: (pickedTask) => picked.push(pickedTask.id) },
+    registry: registry({
+      tasks: [
+        task({
+          id: "p-impl",
+          title: "Ship the feature",
+          agentKey: "dsh",
+          status: "done",
+          review: {
+            verdict: "request_changes",
+            rounds: 1,
+            reviewerKey: "claude",
+            families: ["deepseek", "anthropic"],
+            summary: "The retry loop leaks a handle.",
+            findings: [
+              { severity: "blocker", title: "Leaked handle", detail: "never closed" },
+              { severity: "minor", title: "Naming", detail: "" },
+            ],
+            taskIds: ["p-review"],
+            updatedAt: NOW,
+          },
+        }),
+        task({
+          id: "p-review",
+          title: "Review pass",
+          kind: "review",
+          reviewOf: "p-impl",
+          reviewRound: 1,
+          agentKey: "claude",
+          status: "done",
+        }),
+        task({
+          id: "p-fix",
+          title: "Fix pass",
+          kind: "fix",
+          fixFor: "p-impl",
+          reviewRound: 1,
+          agentKey: "dsh",
+          status: "running",
+        }),
+      ],
+    }),
+  });
+  const container = screen.container;
+  const card = container.querySelector('[data-hq-review-card="p-impl"]');
+  expect(card?.getAttribute("data-hq-review-verdict")).toBe("request_changes");
+  expect(card?.querySelector("[data-hq-review-verdict-chip]")?.textContent).toContain(
+    "Changes requested",
+  );
+  expect(card?.querySelector("[data-hq-review-rounds]")?.textContent).toContain("1");
+  expect(card?.querySelector("[data-hq-review-route]")?.textContent).toBe(
+    "Implementer: DeepSeek Harness (deepseek) → Reviewer: Claude Code (anthropic)",
+  );
+  expect(card?.querySelector("[data-hq-review-summary]")?.textContent).toContain("leaks a handle");
+  expect(
+    Array.from(card?.querySelectorAll("[data-hq-review-severity]") ?? []).map(
+      (node) => node.textContent,
+    ),
+  ).toEqual(["Blocker", "Minor"]);
+  expect(card?.querySelector("[data-hq-review-same-family]")).toBeNull();
+
+  const link = card?.querySelector<HTMLButtonElement>('[data-hq-review-linked-task="p-fix"]');
+  expect(link).toBeTruthy();
+  await userEvent.click(link!);
+  expect(picked).toEqual(["p-fix"]);
+
+  // Tasks without a review have no card.
+  expect(container.querySelector('[data-hq-review-card="t-build"]')).toBeNull();
+  expect(container.querySelector('[data-hq-review-card="p-fix"]')).toBeNull();
+});

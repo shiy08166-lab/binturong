@@ -92,6 +92,11 @@ export const HqRoomSetting = Schema.Union([
     ownerKey: Schema.optionalKey(TrimmedNonEmptyString),
     /** Read-only members: they see the timeline but cannot dispatch. Omitted means none. */
     observerKeys: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+    /**
+     * Cross-review switch (t31): when on, a task that finishes in this room is reviewed by a
+     * contact from another model family before it counts as settled. Omitted means on.
+     */
+    crossReview: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     ...HqRoomBase,
@@ -100,6 +105,11 @@ export const HqRoomSetting = Schema.Union([
   }),
 ]);
 export type HqRoomSetting = typeof HqRoomSetting.Type;
+
+/** Cross-review runs in group rooms only, and only while the room's switch is on (default). */
+export function hqRoomCrossReviewEnabled(room: HqRoomSetting): boolean {
+  return room.kind === "group" && room.crossReview !== false;
+}
 
 /**
  * An invitation into one group room waits for the user's approval: the request is
@@ -141,6 +151,146 @@ export type HqTaskStatus = typeof HqTaskStatus.Type;
 export const HqTaskDispatchOrigin = Schema.Literals(["moderator", "user", "system"]);
 export type HqTaskDispatchOrigin = typeof HqTaskDispatchOrigin.Type;
 
+/**
+ * What a task is for (t31 cross-review pipeline). Omitted means plain implementation work:
+ * a "review" task evaluates one implementation task, a "fix" task repairs it after a review
+ * asked for changes.
+ */
+export const HqTaskKind = Schema.Literals(["implementation", "review", "fix"]);
+export type HqTaskKind = typeof HqTaskKind.Type;
+
+/**
+ * Outcome of a task's cross-review. "pending" means a review is scheduled or running,
+ * "skipped" means none could be arranged (the reason is in the summary), and "unresolved"
+ * means every round asked for changes until the round budget ran out.
+ */
+export const HqReviewVerdict = Schema.Literals([
+  "pending",
+  "approve",
+  "request_changes",
+  "unresolved",
+  "skipped",
+]);
+export type HqReviewVerdict = typeof HqReviewVerdict.Type;
+
+/** One problem a reviewer reported; evidence is where the reviewer saw it (path, symbol, quote). */
+export const HqReviewFinding = Schema.Struct({
+  severity: Schema.Literals(["blocker", "major", "minor"]),
+  title: TrimmedNonEmptyString,
+  detail: TrimmedString,
+  evidence: Schema.optionalKey(TrimmedString),
+});
+export type HqReviewFinding = typeof HqReviewFinding.Type;
+
+/**
+ * Why a cross-review stopped without an approval. Machine-readable so the UI can name the
+ * cause in the user's language; omitted while a review is pending, after an approval, and
+ * while the implementer is fixing what a review asked for.
+ */
+export const HqReviewStopReason = Schema.Literals([
+  /** Nobody but the implementer is admitted to the group. */
+  "no_other_member",
+  /** The chosen reviewer has no dispatchable provider or model right now. */
+  "reviewer_unavailable",
+  /** The finished work is not on a branch, so there is nothing to review. */
+  "no_branch",
+  /** The review run failed, was cancelled, or could not be dispatched. */
+  "review_failed",
+  "review_cancelled",
+  "review_refused",
+  /** The review finished but its verdict could not be read. */
+  "verdict_unreadable",
+  /** Every round asked for changes until the round budget ran out. */
+  "rounds_exhausted",
+  /** The review asks for changes but the task has no implementer to fix it. */
+  "no_implementer",
+  /** The fix run failed, was cancelled, or could not be dispatched. */
+  "fix_failed",
+  "fix_cancelled",
+  "fix_refused",
+]);
+export type HqReviewStopReason = typeof HqReviewStopReason.Type;
+
+/** The consensus card: what the cross-review rounds concluded about one implementation task. */
+export const HqTaskReview = Schema.Struct({
+  verdict: HqReviewVerdict,
+  /** Review rounds finished so far; 0 when no review ran. */
+  rounds: Schema.Number,
+  /** Contact that reviewed last; omitted when no review was arranged. */
+  reviewerKey: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Model families compared, implementer first; entries may be "unknown". */
+  families: Schema.optionalKey(Schema.Array(TrimmedString)),
+  /** One-paragraph conclusion, in the reviewer's words when a review ran. */
+  summary: TrimmedString,
+  findings: Schema.Array(HqReviewFinding),
+  /**
+   * Pipeline tasks whose outcome is already folded into this card (a review whose verdict was
+   * applied, a fix that finished), oldest first; a review that is still running is not listed.
+   */
+  taskIds: Schema.Array(TrimmedNonEmptyString),
+  /** Why the pipeline stopped without an approval; see HqReviewStopReason. */
+  reason: Schema.optionalKey(HqReviewStopReason),
+  /** Epoch milliseconds of the last change to this card. */
+  updatedAt: Schema.Number,
+});
+export type HqTaskReview = typeof HqTaskReview.Type;
+
+/** Family reported for a model name that matches no known vendor. */
+export const HQ_MODEL_FAMILY_UNKNOWN = "unknown";
+
+/** Vendor prefixes, matched against whole tokens of the lowercased model name. */
+const HQ_MODEL_FAMILY_TOKENS: ReadonlyArray<
+  readonly [family: string, tokens: ReadonlyArray<string>]
+> = [
+  ["anthropic", ["claude", "anthropic"]],
+  ["openai", ["gpt", "codex", "chatgpt", "openai", "o1", "o3", "o4"]],
+  ["google", ["gemini", "gemma", "google"]],
+  ["xai", ["grok", "xai"]],
+  ["meta", ["llama"]],
+  ["mistral", ["mistral", "mixtral"]],
+  ["moonshot", ["kimi", "moonshot", "k2", "k3"]],
+  ["deepseek", ["deepseek"]],
+  ["alibaba", ["qwen", "qwq", "tongyi", "qvq"]],
+  ["zhipu", ["glm", "chatglm", "zhipu"]],
+  ["minimax", ["minimax", "abab"]],
+  ["xiaomi", ["mimo"]],
+  ["tencent", ["hunyuan"]],
+  ["bytedance", ["doubao"]],
+  ["stepfun", ["stepfun"]],
+  ["baidu", ["ernie"]],
+  ["lingyi", ["yi"]],
+  ["baichuan", ["baichuan"]],
+  ["iflytek", ["sparkle", "sparkdesk"]],
+];
+
+/**
+ * The model family behind a model name, e.g. "glm-5.4" → "zhipu", "MiniMax-M3.1-Flash" →
+ * "minimax". Cross-review uses it to send work to another family, so it only has to separate
+ * the common vendors; anything unrecognized is "unknown" and never a reason to refuse.
+ */
+export const hqModelFamily = (model: string): string => {
+  const tokens = model
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 0);
+  // "step-2-16k" names the vendor by position: the bare word "step" is too common to match.
+  if (tokens.some((token, index) => token === "step" && /^\d/.test(tokens[index + 1] ?? ""))) {
+    return "stepfun";
+  }
+  for (const [family, needles] of HQ_MODEL_FAMILY_TOKENS) {
+    if (needles.some((needle) => tokens.includes(needle))) return family;
+  }
+  // "gpt-4o" splits into "gpt" and "4o", but "gpt4", "glm5", "qwen4" and "abab6" do not.
+  for (const [family, needles] of HQ_MODEL_FAMILY_TOKENS) {
+    if (
+      needles.some((needle) => tokens.some((token) => token.startsWith(needle) && /\d/.test(token)))
+    ) {
+      return family;
+    }
+  }
+  return HQ_MODEL_FAMILY_UNKNOWN;
+};
+
 export const HqTaskSetting = Schema.Struct({
   id: TrimmedNonEmptyString,
   title: TrimmedNonEmptyString,
@@ -173,6 +323,18 @@ export const HqTaskSetting = Schema.Struct({
    * measure how long a task has waited for the user from this stamp; omitted on old tasks.
    */
   statusAt: Schema.optionalKey(Schema.Number),
+  /** What the task is for; omitted means implementation work. */
+  kind: Schema.optionalKey(HqTaskKind),
+  /** Implementation task a "review" task evaluates. */
+  reviewOf: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Implementation task a "fix" task repairs. */
+  fixFor: Schema.optionalKey(TrimmedNonEmptyString),
+  /** 1-based review round a "review" or "fix" task belongs to. */
+  reviewRound: Schema.optional(Schema.Number),
+  /** Model the dispatch actually ran; omitted for undispatched or seat-run tasks. */
+  model: Schema.optionalKey(TrimmedString),
+  /** Cross-review state of an implementation task (the consensus card). */
+  review: Schema.optionalKey(HqTaskReview),
 });
 export type HqTaskSetting = typeof HqTaskSetting.Type;
 
@@ -295,6 +457,14 @@ export const HQ_MIRROR_ROW_PREFIX = "hq-mirror:";
  * both sides leave these rows out when they look for a room's latest real activity.
  */
 export const HQ_FOLLOW_UP_ROW_PREFIX = "hq-followup:";
+
+/**
+ * Row-id prefix of the cross-review pipeline rows, `hq-review-<what>:<key>`. Like reminders they
+ * are bookkeeping, not conversation, so both sides leave them out of a room's latest activity.
+ * The inbox matches the attention-bearing variants (`hq-review-unresolved:`, `hq-review-unclear:`,
+ * `hq-review-fix-stopped:`) by prefix.
+ */
+export const HQ_CROSS_REVIEW_ROW_PREFIX = "hq-review-";
 
 /**
  * One row of a room's message log. The log is the source of truth for what was said
@@ -1157,6 +1327,12 @@ export const HqRegistryIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("setWhitelist"),
     keys: Schema.Array(TrimmedNonEmptyString),
+  }),
+  /** Turns cross-review (t31) on or off for one group room; omitted room field means on. */
+  Schema.Struct({
+    type: Schema.Literal("setRoomCrossReview"),
+    roomId: TrimmedNonEmptyString,
+    enabled: Schema.Boolean,
   }),
   Schema.Struct({ type: Schema.Literal("resetRegistry") }),
 ]);

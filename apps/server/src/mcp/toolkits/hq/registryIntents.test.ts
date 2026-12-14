@@ -167,6 +167,7 @@ const intentTable: ReadonlyArray<HqRegistryIntent> = [
     },
   },
   { type: "renameRoom", roomId: "g1", name: "Renamed" },
+  { type: "setRoomCrossReview", roomId: "g1", enabled: false },
   {
     type: "addAgent",
     agent: {
@@ -193,6 +194,41 @@ it.effect("HqRegistryIntent decodes all 11 write-point variants", () =>
       const decoded = yield* decodeIntent(payload);
       expect(decoded.type).toBe(payload.type);
     }
+  }),
+);
+
+it.effect("setRoomCrossReview toggles a group room and leaves other rooms untouched", () =>
+  Effect.gen(function* () {
+    const off = lazyRegistryLayer(baseRegistry);
+    yield* submitHqRegistryIntent({
+      type: "setRoomCrossReview",
+      roomId: "g1",
+      enabled: false,
+    }).pipe(Effect.provide(Layer.mergeAll(off.layer, hqServerLayer)));
+    expect(stored(off.written).rooms[0]).toMatchObject({ kind: "group", crossReview: false });
+
+    const baseGroup = baseRegistry.rooms[0];
+    if (baseGroup?.kind !== "group") throw new Error("expected a group room in the base registry");
+    const on = lazyRegistryLayer({
+      ...baseRegistry,
+      rooms: [{ ...baseGroup, crossReview: false }],
+    });
+    yield* submitHqRegistryIntent({ type: "setRoomCrossReview", roomId: "g1", enabled: true }).pipe(
+      Effect.provide(Layer.mergeAll(on.layer, hqServerLayer)),
+    );
+    // Omitted means on, so enabling drops the field rather than storing `true`.
+    expect(stored(on.written).rooms[0]).not.toHaveProperty("crossReview");
+
+    const unknown = lazyRegistryLayer(baseRegistry);
+    const failure = yield* Effect.flip(
+      submitHqRegistryIntent({
+        type: "setRoomCrossReview",
+        roomId: "g-missing",
+        enabled: true,
+      }).pipe(Effect.provide(Layer.mergeAll(unknown.layer, hqServerLayer))),
+    );
+    expect(failure).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "invalid_request" });
+    expect(unknown.written).toHaveLength(0);
   }),
 );
 
