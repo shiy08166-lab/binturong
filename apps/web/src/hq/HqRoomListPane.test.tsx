@@ -99,6 +99,29 @@ describe("HqRoomListPane", () => {
     });
     expect(renderList(registryWith([row]))).toContain("data-hq-unread-mentions");
   });
+
+  it("lists what waits for the user above the rooms", () => {
+    const mention = contactRow({
+      id: "m2",
+      body: "@user please review",
+      kind: "mention",
+      mentions: ["user"],
+    });
+    let registry: HqRegistry = hqRegistryAppendMessage(hqRegistryToEditable(null), mention);
+    registry = {
+      ...registry,
+      tasks: [{ id: "t1", title: "Fix the flaky test", roomId: "group", status: "failed" }],
+    };
+    const html = renderList(resolveHqRegistry(registry));
+    expect(html).toContain('data-hq-inbox-count="2"');
+    expect(html).toContain('data-hq-inbox-kind="mention"');
+    expect(html).toContain('data-hq-inbox-kind="failed"');
+    expect(html.indexOf("data-hq-inbox")).toBeLessThan(html.indexOf('data-hq-room="group"'));
+  });
+
+  it("shows no inbox while nothing waits for the user", () => {
+    expect(renderList(registryWith([]))).not.toContain("data-hq-inbox");
+  });
 });
 
 describe("HqStreamPane header", () => {

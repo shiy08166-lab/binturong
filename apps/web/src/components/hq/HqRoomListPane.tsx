@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { hqMessagesForRoom, hqUnreadCount, hqUnreadMentions } from "@t3tools/contracts";
 
 import { formatRelativeTime } from "../../hq/chat";
+import { hqInboxItems } from "../../hq/inbox";
 import { hqDirectRoom, hqRoomTree, type HqRegistryView, type HqRoom } from "../../hq/registry";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -13,6 +14,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { HqAgentAvatar, HqRoomAvatar } from "./HqAvatar";
+import { HqInbox } from "./HqInbox";
 
 export type HqListTab = "messages" | "contacts" | "manage";
 
@@ -49,6 +51,7 @@ export function HqRoomListPane(props: {
 
   const tree = hqRoomTree(registry.rooms);
   const needle = query.trim().toLowerCase();
+  const inbox = hqInboxItems(registry);
 
   const roomMatches = (room: HqRoom): boolean => {
     if (needle.length === 0) return true;
@@ -134,6 +137,10 @@ export function HqRoomListPane(props: {
           </InputGroup>
         )}
       </div>
+
+      {tab === "manage" ? null : (
+        <HqInbox items={inbox} registry={registry} onSelectRoom={onSelectRoom} />
+      )}
 
       {tab === "messages" ? (
         <nav className="min-h-0 flex-1 overflow-y-auto py-1" aria-label={m(msg("Rooms"))}>
