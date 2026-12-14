@@ -81,6 +81,27 @@ const THREAD_ERRORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The launch nudge of each mounted thread subscription, by thread. A thread that does not
+ * exist yet leaves its subscription asking again on a growing backoff, and nothing tells that
+ * subscription when a launch creates the thread: the launcher nudges it instead.
+ */
+const threadLaunchNudges = new Map<string, Queue.Queue<void>>();
+
+/**
+ * Ask a mounted thread's subscription to check the server again now. For the caller that
+ * just created the thread (a room's first message launches its session); a subscription that
+ * is already live ignores it. Returns whether a subscription was mounted to nudge.
+ * @public
+ */
+export function resubscribeEnvironmentThread(
+  environmentId: EnvironmentIdType,
+  threadId: ThreadIdType,
+): boolean {
+  const nudges = threadLaunchNudges.get(threadKey({ environmentId, threadId }));
+  return nudges === undefined ? false : Queue.offerUnsafe(nudges, undefined);
+}
+
+/**
  * A thread or history error in the active language. Errors this module wrote translate;
  * messages from the server or another error stay as they are.
  * @public
@@ -1018,6 +1039,18 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     defectRetries += 1;
     return setStreamError(THREAD_SYNC_ERROR).pipe(Effect.andThen(Effect.sleep(retryDelay)));
   });
+  // A launch creates the thread without notifying this subscription, which waits out its
+  // backoff as "not created yet". The launcher's nudge asks once more, right away.
+  const launchNudges = yield* Queue.unbounded<void>();
+  const nudged = yield* Ref.make(false);
+  const launchNudgeKey = threadKey({ environmentId, threadId });
+  threadLaunchNudges.set(launchNudgeKey, launchNudges);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (threadLaunchNudges.get(launchNudgeKey) === launchNudges)
+        threadLaunchNudges.delete(launchNudgeKey);
+    }),
+  );
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1027,8 +1060,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         let current = yield* SubscriptionRef.get(state);
-        // A delete event already cleared this thread. Park without opening the socket.
-        if (current.status === "deleted" && httpMisses === 0) {
+        // A delete event already cleared this thread. Park without opening the socket, unless
+        // a launch just created it: each nudge is good for one more ask.
+        const nudgedNow = yield* Ref.getAndSet(nudged, false);
+        if (current.status === "deleted" && httpMisses === 0 && !nudgedNow) {
           return yield* Effect.never;
         }
 
@@ -1147,7 +1182,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
-        resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
+        resubscribe: Stream.merge(
+          foregroundResubscriptions,
+          Stream.merge(
+            Stream.fromQueue(resubscribes),
+            // A launch nudge matters only to a subscription that is not live.
+            Stream.fromQueue(launchNudges).pipe(
+              Stream.mapEffect(() => SubscriptionRef.get(state)),
+              Stream.filter((current) => current.status !== "live"),
+            ),
+          ),
+        ),
       },
     ).pipe(
       Stream.runForEachArray((items) =>

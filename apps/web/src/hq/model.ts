@@ -37,8 +37,12 @@ const HQ_UNATTRIBUTED_LABEL = msg("未署名来源");
 const HQ_OFFLINE_LABEL = msg("掉线");
 const HQ_ONLINE_LABEL = msg("在线");
 const HQ_CONNECTED_LABEL = msg("已连接");
-const HQ_UNAVAILABLE_LABEL = msg("会话不可用");
 const HQ_CONNECTING_LABEL = msg("连接中");
+/**
+ * The thread behind this seat does not exist yet. That is a missing thread's usual state here:
+ * a seat is created on first use, so it reads as "not connected", not as a failure.
+ */
+const HQ_NOT_CONNECTED_LABEL = msg("Not connected");
 const HQ_NO_FAILURE_DETAIL = msg("没有更多错误详情");
 const HQ_AUTH_ERROR = msg("认证失败");
 const HQ_RATE_LIMIT_ERROR = msg("请求限流");
@@ -137,7 +141,7 @@ export function hqSeatHealth(
   }
   return {
     kind: "connecting",
-    label: connection.status === "deleted" ? m(HQ_UNAVAILABLE_LABEL) : m(HQ_CONNECTING_LABEL),
+    label: connection.status === "deleted" ? m(HQ_NOT_CONNECTED_LABEL) : m(HQ_CONNECTING_LABEL),
     ...(connection.error ? { detail: connection.error } : {}),
   };
 }

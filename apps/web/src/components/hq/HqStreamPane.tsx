@@ -145,6 +145,9 @@ export function HqStreamPane(props: {
   } = props;
   const gt = useGT();
   const banner = recovery.needsResync ? hqRecoveryBanner(recovery) : undefined;
+  // A direct room whose contact has no seat yet is not stale, so it has no refetch: it only
+  // needs to say why nothing can be sent.
+  const unboundNotice = recovery.phase === "unbound" ? hqRecoveryBanner(recovery) : undefined;
   const typingNames = agents
     .filter((candidate) => typingKeys.has(candidate.key))
     .map((c) => c.shortName);
@@ -200,6 +203,18 @@ export function HqStreamPane(props: {
         </Button>
       </header>
 
+      {recovery.phase === "unbound" ? (
+        <div
+          role="status"
+          className="text-muted-foreground border-b bg-muted/60 px-3 py-1 text-xs"
+          data-hq-unbound
+        >
+          <span className="flex-1 truncate">
+            {unboundNotice?.label}
+            {unboundNotice?.detail ? ` · ${unboundNotice.detail}` : null}
+          </span>
+        </div>
+      ) : null}
       {recovery.phase === "unavailable" ? (
         <div
           role="alert"

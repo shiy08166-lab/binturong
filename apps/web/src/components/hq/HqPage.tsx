@@ -9,6 +9,8 @@ import {
   type HqRegistryIntent,
 } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { resubscribeEnvironmentThread } from "@t3tools/client-runtime/state/threads";
+import { wasBootstrapThreadDeleted } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react";
 import { ArrowLeft, Info, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -38,15 +40,18 @@ import {
   type HqTask,
 } from "../../hq/registry";
 import { useHqRegistryWrite } from "../../hooks/useHqRegistryWrite";
+import { useHqRoomLaunchTarget } from "../../hooks/useHqRoomLaunchTarget";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowSecond } from "../../hooks/useNowSecond";
 import { m } from "../../i18n/messages";
 import { randomUUID } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useEnvironments } from "../../state/environments";
 import { useSeatThreadStates } from "../../state/threads";
+import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -62,6 +67,12 @@ const OFFLINE_COMPOSER_PLACEHOLDER = msg(
   "Connection interrupted. Sending is paused until the room is live again.",
 );
 const WRITE_FAILED_LABEL = msg("A contact or room change failed to save");
+const HQ_UNBOUND_PLACEHOLDER = msg(
+  "This contact is not connected yet, so messages cannot be sent here.",
+);
+const HQ_LAUNCH_UNCONFIGURED = msg(
+  "This room has no session and cannot start one: add a project and configure a model first.",
+);
 const PINNED_ROOMS_STORAGE_KEY = "binturong.hq.pinnedRooms";
 
 function readPinnedRooms(): ReadonlySet<string> {
@@ -154,12 +165,20 @@ function HqRoomSessionPane({
   now: number;
   onOpenPanorama: () => void;
 }) {
-  const { timeline, health, recoverySnapshot } = useHqRoomSession(
+  // Keyed by thread id rather than kept as a flag: "Start a new session" mints a new id, and
+  // the loss has to end with it without an effect that resets it.
+  const [lostThreadId, setLostThreadId] = useState<string | null>(null);
+  const sessionLost = lostThreadId === room.threadId;
+  const { connection, timeline, health, recoverySnapshot } = useHqRoomSession(
     environmentId,
     room,
     registry.agents,
+    sessionLost,
+    now,
   );
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand);
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const launchTarget = useHqRoomLaunchTarget(room, environmentId, now);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
@@ -186,10 +205,20 @@ function HqRoomSessionPane({
   // The newest unread moderator escalation stays pinned above the stream until it is read.
   const attentionBanner = unreadAttention(rows, registry.readMarks, room.id).at(-1);
   const lastItem = stream.at(-1);
+  // The server's "not found" is the only proof that the room's thread is missing; a projection
+  // that has merely not arrived does not count. Only a group room creates its own thread: a
+  // direct room's thread is its contact's seat, which the contact provides.
+  const needsLaunch = room.kind === "group" && connection.status === "deleted" && !sessionLost;
+  // Only a lost connection closes the composer. A failed seat run is not one: its failure
+  // stays on screen as health, and the room recovers through the next message, which needs
+  // the composer open.
   const sendBlocked =
-    health.kind === "offline" ||
     recoverySnapshot.phase === "offline" ||
-    recoverySnapshot.phase === "unavailable";
+    recoverySnapshot.phase === "unavailable" ||
+    recoverySnapshot.phase === "unbound";
+  const blockedPlaceholder = m(
+    recoverySnapshot.phase === "unbound" ? HQ_UNBOUND_PLACEHOLDER : OFFLINE_COMPOSER_PLACEHOLDER,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the DOM viewport with the newest message.
   useEffect(() => {
@@ -210,8 +239,42 @@ function HqRoomSessionPane({
   const dispatchText = (text: string, rowId: string | undefined) => {
     if (!environmentId) return Promise.resolve();
     return Promise.resolve()
-      .then(() =>
-        dispatch({
+      .then(() => {
+        if (needsLaunch) {
+          const target = launchTarget;
+          if (target === undefined) throw new Error(m(HQ_LAUNCH_UNCONFIGURED));
+          const createdAt = new Date().toISOString();
+          return startTurn({
+            environmentId,
+            input: {
+              threadId: ThreadId.make(room.threadId),
+              message: {
+                messageId: MessageId.make(randomUUID()),
+                role: "user",
+                text,
+                attachments: [],
+              },
+              titleSeed: room.name,
+              modelSelection: target.modelSelection,
+              runtimeMode: target.runtimeMode,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              // The room's own id becomes the thread id, so the registry needs no second source.
+              bootstrap: {
+                createThread: {
+                  projectId: target.projectId,
+                  title: room.name,
+                  modelSelection: target.modelSelection,
+                  runtimeMode: target.runtimeMode,
+                  interactionMode: DEFAULT_INTERACTION_MODE,
+                  branch: null,
+                  worktreePath: null,
+                  createdAt,
+                },
+              },
+            },
+          });
+        }
+        return dispatch({
           environmentId,
           input: {
             type: "message.dispatch",
@@ -224,14 +287,22 @@ function HqRoomSessionPane({
             createdBy: "user",
             creationSource: "web",
           },
-        }),
-      )
+        });
+      })
       .then((result) => {
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        // The launch created the thread while the room's subscription waited on "not created
+        // yet"; ask it to resubscribe now instead of on its next backoff.
+        if (needsLaunch) {
+          resubscribeEnvironmentThread(environmentId, ThreadId.make(room.threadId));
+        }
         if (rowId !== undefined)
           onIntent({ type: "setMessageDelivery", messageId: rowId, delivery: "sent" });
       })
       .catch((error: unknown) => {
+        // A deleted bootstrap thread means this id will never exist again; the room then offers
+        // a new session. Any other failure leaves the room as it is, so a retry is possible.
+        if (wasBootstrapThreadDeleted(error)) setLostThreadId(room.threadId);
         if (rowId !== undefined)
           onIntent({ type: "setMessageDelivery", messageId: rowId, delivery: "failed" });
         setSendError(error instanceof Error ? error.message : String(error));
@@ -247,6 +318,10 @@ function HqRoomSessionPane({
     options?: HqComposerSubmitOptions,
   ) => {
     if (!environmentId || sending || sendBlocked) return;
+    if (needsLaunch && launchTarget === undefined) {
+      setSendError(m(HQ_LAUNCH_UNCONFIGURED));
+      return;
+    }
     setSending(true);
     setSendError(null);
     // A group dispatch names the moderator and files the row as kind "task" so the
@@ -335,7 +410,7 @@ function HqRoomSessionPane({
       sending={sending}
       sendError={sendError ?? undefined}
       sendBlocked={sendBlocked}
-      blockedPlaceholder={m(OFFLINE_COMPOSER_PLACEHOLDER)}
+      blockedPlaceholder={blockedPlaceholder}
       detailsToggle={detailsToggle}
       backToggle={backToggle}
       streamRef={scrollRef}

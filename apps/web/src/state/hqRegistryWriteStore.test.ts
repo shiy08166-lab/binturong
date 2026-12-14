@@ -2,8 +2,10 @@ import {
   EMPTY_HQ_REGISTRY,
   ThreadId,
   type HqAgentSetting,
+  type HqMessageSetting,
   type HqRegistry,
 } from "@t3tools/contracts";
+import type { HqEditPayload } from "./hqRegistryIntents";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   HQ_MAX_SEND_ATTEMPTS,
@@ -25,9 +27,37 @@ const agent = (key: string): HqAgentSetting => ({
 
 const base: HqRegistry = { ...EMPTY_HQ_REGISTRY, revision: 0 };
 
+/** A registry with one group room, since a posted row needs its room to exist. */
+const roomBase: HqRegistry = {
+  ...EMPTY_HQ_REGISTRY,
+  revision: 0,
+  rooms: [
+    {
+      id: "room-1",
+      name: "HQ",
+      threadId: ThreadId.make("thread-room-1"),
+      kind: "group",
+      memberKeys: [],
+    },
+  ],
+};
+
 const addRequest = (key: string): HqWriteRequest => ({
   payload: { kind: "intent", intent: { type: "addAgent", agent: agent(key) } },
 });
+
+const ledgerMessage = (id: string): HqMessageSetting =>
+  ({
+    id,
+    roomId: "room-1",
+    authorKey: "user",
+    kind: "text",
+    body: "hello",
+    mentions: [],
+    createdAt: 1,
+    delivery: "pending",
+    attention: false,
+  }) as HqMessageSetting;
 
 const markReadRequest = (roomId: string, messageId: string, at: number): HqWriteRequest => ({
   payload: { kind: "markRead", input: { roomId, messageId, at } },
@@ -76,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("hqRegistryWriteStore", () => {
@@ -320,6 +351,112 @@ describe("hqRegistryWriteStore", () => {
 
     expect(sends).toEqual(["addAgent"]);
     expect(store.pending()).toHaveLength(0);
+  });
+
+  it("keeps an edit that changes a row an earlier queued edit planted before its echo", async () => {
+    // Regression (0.1.12 "发送中" forever): a message's delivery is marked right after the
+    // message is posted, while the stream has not echoed the message yet. Anchored on the bare
+    // base the edit changed nothing, so reconcile dropped it as a no-op before its first send.
+    const store = createHqRegistryWriteStore(newEnv());
+    const message = ledgerMessage("m1");
+    const sends: string[] = [];
+    const send: HqWriteTransport = async (payload) => {
+      sends.push(payload.kind === "intent" ? payload.intent.type : "markRead");
+      return { kind: "accepted", revision: sends.length };
+    };
+
+    store.submitBatch(
+      [
+        { payload: { kind: "intent", intent: { type: "postUserMessage", message } } },
+        {
+          payload: {
+            kind: "intent",
+            intent: { type: "setMessageDelivery", messageId: "m1", delivery: "sent" },
+          },
+        },
+      ],
+      roomBase,
+      send,
+    );
+    await flush();
+
+    expect(sends).toEqual(["postUserMessage", "setMessageDelivery"]);
+    const delivered = (store.view(roomBase).messages ?? []).map((row) => [row.id, row.delivery]);
+    expect(delivered).toEqual([["m1", "sent"]]);
+  });
+
+  it("anchors on the newest synced base when a submit carries an older one", async () => {
+    // The promise that dispatches a message resolves from the render that sent it, so its
+    // base can predate the message's own echo. That submit must not turn the base back.
+    vi.setSystemTime(1); // the echo is fresh: nothing to settle
+    const store = createHqRegistryWriteStore(newEnv());
+    const message = ledgerMessage("m1");
+    const sends: string[] = [];
+    const send: HqWriteTransport = async (payload) => {
+      sends.push(payload.kind === "intent" ? payload.intent.type : "markRead");
+      return { kind: "accepted", revision: sends.length };
+    };
+
+    store.submit(
+      { payload: { kind: "intent", intent: { type: "postUserMessage", message } } },
+      roomBase,
+      send,
+    );
+    await flush();
+    // The echo lands and the posted edit leaves the queue.
+    store.sync({ ...roomBase, revision: 1, messages: [message] });
+    expect(store.pending()).toHaveLength(0);
+
+    store.submit(
+      {
+        payload: {
+          kind: "intent",
+          intent: { type: "setMessageDelivery", messageId: "m1", delivery: "sent" },
+        },
+      },
+      // The render-time base predates the echo: it has no message to mark.
+      roomBase,
+      send,
+    );
+    await flush();
+
+    expect(sends).toEqual(["postUserMessage", "setMessageDelivery"]);
+    expect(store.error()).toBeNull();
+  });
+
+  it("settles a stale pending row the synced log echoes without a queued delivery edit", async () => {
+    // Regression (0.1.12 "发送中" forever): the delivery edit was dropped before it was sent,
+    // so the ledger keeps the user's row pending for good. Past the in-flight window nothing
+    // can still be delivering it.
+    vi.setSystemTime(10 * 60 * 1000);
+    const store = createHqRegistryWriteStore(newEnv());
+    const stale = ledgerMessage("m-stale");
+    const fresh = { ...ledgerMessage("m-fresh"), createdAt: 10 * 60 * 1000 - 1000 };
+    const sends: HqEditPayload[] = [];
+    const send: HqWriteTransport = async (payload) => {
+      sends.push(payload);
+      return { kind: "accepted", revision: 2 };
+    };
+    // Mounts arm the transport this way; the edit must leave without waiting for a user write.
+    store.pump(send);
+
+    const synced: HqRegistry = { ...roomBase, revision: 1, messages: [stale, fresh] };
+    store.sync(synced);
+
+    expect(sends).toMatchObject([
+      {
+        kind: "intent",
+        intent: { type: "setMessageDelivery", messageId: "m-stale", delivery: "sent" },
+      },
+    ]);
+    await flush();
+    expect(store.pending()[0]?.ackedRevision).toBe(2);
+    expect(store.error()).toBeNull();
+    const delivered = (store.view(synced).messages ?? []).map((row) => [row.id, row.delivery]);
+    expect(delivered).toEqual([
+      ["m-stale", "sent"],
+      ["m-fresh", "pending"],
+    ]);
   });
 
   it("never sends one edit more often than the send budget", async () => {

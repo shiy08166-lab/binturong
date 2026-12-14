@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import {
   applyHqIntent,
@@ -147,6 +147,15 @@ export function useHqRegistryWrite(
         : await submitIntentCommand({ environmentId, input: payload.intent });
     return toSendOutcome(result);
   };
+  // Edits restored from the ledger, and the stale-delivery settle sync enqueues, come back
+  // without a transport: arm one on mount so the pump can drain them without a user write.
+  const armed = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the write store's queue in step with this hook while mounted: the store holds its transport outside React and restored edits need one to drain.
+  useEffect(() => {
+    if (armed.current) return;
+    armed.current = true;
+    if (environmentId !== null && hqRegistryWriteMode() !== "whole") store.pump(transport);
+  }, [store, environmentId, transport]);
 
   const commitWhole = (next: HqRegistry) => {
     // The grep gate forbids the literal `updateSettings({ hqRegistry`: the patch is built

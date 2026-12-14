@@ -55,6 +55,7 @@ import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   makeEnvironmentThreadState,
+  resubscribeEnvironmentThread,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
 } from "./threads.ts";
@@ -820,6 +821,37 @@ describe("EnvironmentThreads", () => {
       const state = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
       expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
       expect(yield* Ref.get(harness.loaderCalls)).toBe(3);
+    }),
+  );
+
+  it.effect("asks at once when the thread's launcher nudges a subscription parked on a miss", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        httpSnapshots: [
+          { _tag: "missing" },
+          {
+            _tag: "present",
+            snapshot: { snapshotSequence: CACHED_SNAPSHOT_SEQUENCE, projection: BASE_PROJECTION },
+          },
+        ],
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
+
+      // No clock advance: the 250 millis retry is still pending, so only a nudge asks now.
+      expect(
+        resubscribeEnvironmentThread(TARGET.environmentId, ThreadId.make("never-mounted")),
+      ).toBe(false);
+      expect(resubscribeEnvironmentThread(TARGET.environmentId, THREAD_ID)).toBe(true);
+      const state = yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      expect(Option.getOrThrow(state.data)).toEqual(BASE_PROJECTION);
+      expect(yield* Ref.get(harness.loaderCalls)).toBe(2);
+
+      // A live subscription has nothing to catch up on, so its nudge resubscribes nothing.
+      const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
+      expect(resubscribeEnvironmentThread(TARGET.environmentId, THREAD_ID)).toBe(true);
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(subscriptions);
     }),
   );
 

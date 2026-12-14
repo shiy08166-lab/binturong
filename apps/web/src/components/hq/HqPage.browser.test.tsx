@@ -3,6 +3,7 @@ import {
   type EnvironmentThreadState,
 } from "@t3tools/client-runtime/state/threads";
 import {
+  OrchestrationDispatchCommandError,
   ThreadId,
   type HqMessageSetting,
   type HqRegistry,
@@ -10,12 +11,17 @@ import {
   type HqTaskSetting,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { msg } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { hqRegistryToEditable } from "../../hq/registry";
+import { m } from "../../i18n/messages";
+import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { HqPage } from "./HqPage";
 
 const NOW = new Date("2026-12-07T15:30:00.000Z").getTime();
@@ -32,6 +38,9 @@ const harness = vi.hoisted(() => {
     dispatchCalls,
     editable: { current: null as unknown },
     threadState: { current: null as unknown },
+    launchTarget: { current: null as unknown },
+    /** One command failure, handed to the next command and then cleared. */
+    nextFailure: { current: null as unknown },
     submitIntent: (intent: unknown) => {
       intents.push(intent);
     },
@@ -39,6 +48,11 @@ const harness = vi.hoisted(() => {
     submitRestartRoomSession: () => {},
     dispatchCommand: async (input: unknown) => {
       dispatchCalls.push(input);
+      const failure = harness.nextFailure.current;
+      if (failure) {
+        harness.nextFailure.current = null;
+        return failure;
+      }
       return { _tag: "Success" };
     },
   };
@@ -72,6 +86,12 @@ vi.mock("../../state/environments", async (importOriginal) => {
 
 vi.mock("../../hooks/useMediaQuery", () => ({
   useMediaQuery: () => true,
+}));
+
+// The launch target is resolved from projects, providers and settings; the page only needs
+// to know whether one exists, so the resolution lives in roomLaunch.test.ts.
+vi.mock("../../hooks/useHqRoomLaunchTarget", () => ({
+  useHqRoomLaunchTarget: () => harness.launchTarget.current,
 }));
 
 vi.mock("../../hooks/useNowSecond", () => ({
@@ -166,11 +186,68 @@ function liveThreadState(): EnvironmentThreadState {
   } as EnvironmentThreadState;
 }
 
+/** The server has no thread under the room's id, which is also the state before the first message. */
+function missingThreadState(): EnvironmentThreadState {
+  return {
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "deleted",
+    data: Option.none(),
+  } as EnvironmentThreadState;
+}
+
+/** The seat's latest run failed just now and nothing has replied since: health reads "offline". */
+function failedRunThreadState(): EnvironmentThreadState {
+  const projection = {
+    messages: [],
+    runs: [],
+    visibleTurnItems: [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: "thread-room-1",
+        sourceItemId: "item-error-1",
+        item: {
+          itemId: "item-error-1",
+          // Just before the mocked clock, so the failure sits inside health's six-hour window.
+          updatedAt: DateTime.makeUnsafe(NOW - 60_000),
+          type: "error",
+          failure: { class: "provider", code: "modelNotFound", message: "Provider error" },
+        },
+      },
+    ],
+  } as unknown as OrchestrationV2ThreadProjection;
+  return {
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "live",
+    data: Option.some(projection),
+  } as EnvironmentThreadState;
+}
+
+const LAUNCH_TARGET = {
+  projectId: "project-1",
+  modelSelection: { instanceId: "provider-a", model: "model-a" },
+  runtimeMode: "full-access",
+};
+
+function deletedBootstrapFailure() {
+  return {
+    _tag: "Failure",
+    cause: Cause.fail(
+      new OrchestrationDispatchCommandError({
+        message: "Thread was deleted",
+        bootstrapThreadDisposition: "deleted",
+      }),
+    ),
+  };
+}
+
 function resetHarness() {
   harness.intents.length = 0;
   harness.dispatchCalls.length = 0;
   harness.editable.current = buildEditable();
   harness.threadState.current = liveThreadState();
+  harness.launchTarget.current = undefined;
+  harness.nextFailure.current = null;
 }
 
 function intentsOf<T extends HqRegistryIntent["type"]>(type: T) {
@@ -316,4 +393,125 @@ it("open task fills the composer for a plain task and navigates to the provider 
   // With a provider ref: straight to that run's thread.
   await userEvent.click(openButtons[2]!);
   expect(screen.router?.state.location.pathname).toBe("/env-primary/thr-provider-1");
+});
+
+it("a group room without a session yet starts one in the launch project with the first message", async () => {
+  resetHarness();
+  harness.threadState.current = missingThreadState();
+  harness.launchTarget.current = LAUNCH_TARGET;
+  await using screen = await render(<HqPage roomId="group" />);
+  const room = hqRegistryToEditable(null).rooms[0]!;
+
+  // Nothing is wrong with the room, so nothing is offered to fix and the composer is open.
+  expect(screen.container.querySelector("[data-hq-unavailable]")).toBeNull();
+  expect(screen.container.querySelector("[data-hq-unbound]")).toBeNull();
+  expect(screen.container.querySelector<HTMLTextAreaElement>("[data-hq-composer]")!.disabled).toBe(
+    false,
+  );
+
+  await typeInComposer(screen, "今天天气不错");
+  await userEvent.click(screen.container.querySelector("[data-hq-send]")!);
+
+  // The room's id is the session's id, so the message creates the session instead of
+  // addressing an existing one.
+  expect(harness.dispatchCalls).toHaveLength(1);
+  const input = (harness.dispatchCalls[0] as { input: Record<string, unknown> }).input;
+  expect(input.threadId).toBe(room.threadId);
+  expect(input.modelSelection).toBe(LAUNCH_TARGET.modelSelection);
+  expect(input.runtimeMode).toBe("full-access");
+  expect(input.bootstrap).toEqual({
+    createThread: {
+      projectId: "project-1",
+      title: room.name,
+      modelSelection: LAUNCH_TARGET.modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: DEFAULT_INTERACTION_MODE,
+      branch: null,
+      worktreePath: null,
+      createdAt: expect.any(String),
+    },
+  });
+  const posted = intentsOf("postUserMessage");
+  expect(posted).toHaveLength(1);
+  expect(posted[0]!.message.body).toBe("今天天气不错");
+  await vi.waitFor(() => {
+    expect(intentsOf("setMessageDelivery").some((intent) => intent.delivery === "sent")).toBe(true);
+  });
+});
+
+it("a failed run shows the failure but leaves the composer open for the next message", async () => {
+  // Regression (0.1.12): a failed seat run read as "offline" and closed the composer for the
+  // six-hour failure window, so the room could never recover: a reply needs a message first.
+  resetHarness();
+  harness.threadState.current = failedRunThreadState();
+  await using screen = await render(<HqPage roomId="group" />);
+
+  expect(screen.container.querySelector("[data-hq-offline]")).toBeTruthy();
+  expect(screen.container.querySelector<HTMLTextAreaElement>("[data-hq-composer]")!.disabled).toBe(
+    false,
+  );
+
+  await typeInComposer(screen, "换个模型再试一次");
+  await userEvent.click(screen.container.querySelector("[data-hq-send]")!);
+
+  expect(intentsOf("postUserMessage")).toHaveLength(1);
+  expect(harness.dispatchCalls).toHaveLength(1);
+});
+
+it("a group room with nothing to launch into explains that instead of sending", async () => {
+  resetHarness();
+  harness.threadState.current = missingThreadState();
+  await using screen = await render(<HqPage roomId="group" />);
+
+  await typeInComposer(screen, "启动");
+  await userEvent.click(screen.container.querySelector("[data-hq-send]")!);
+
+  expect(harness.dispatchCalls).toHaveLength(0);
+  const error = await vi.waitFor(() => {
+    const alert = screen.container.querySelector("[data-hq-send-error]");
+    expect(alert?.textContent).toContain(
+      m(
+        msg(
+          "This room has no session and cannot start one: add a project and configure a model first.",
+        ),
+      ),
+    );
+    return alert;
+  });
+  expect(error).toBeTruthy();
+});
+
+it("a session lost under the room closes the composer and offers a new session, not a relaunch", async () => {
+  resetHarness();
+  harness.threadState.current = missingThreadState();
+  harness.launchTarget.current = LAUNCH_TARGET;
+  harness.nextFailure.current = deletedBootstrapFailure();
+  await using screen = await render(<HqPage roomId="group" />);
+
+  await typeInComposer(screen, "启动");
+  await userEvent.click(screen.container.querySelector("[data-hq-send]")!);
+
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector("[data-hq-unavailable]")).toBeTruthy();
+  });
+  expect(screen.container.querySelector("[data-hq-restart]")).toBeTruthy();
+  expect(screen.container.querySelector<HTMLTextAreaElement>("[data-hq-composer]")!.disabled).toBe(
+    true,
+  );
+  // The offer is the only way on: a retry would address the same deleted session again.
+  expect(harness.dispatchCalls).toHaveLength(1);
+});
+
+it("a direct room whose contact has no session yet says so and stays closed", async () => {
+  resetHarness();
+  harness.threadState.current = missingThreadState();
+  await using screen = await render(<HqPage roomId="dsh" />);
+
+  const notice = screen.container.querySelector("[data-hq-unbound]");
+  expect(notice?.textContent).toContain(m(msg("Contact not connected yet")));
+  expect(screen.container.querySelector("[data-hq-unavailable]")).toBeNull();
+  expect(screen.container.querySelector("[data-hq-restart]")).toBeNull();
+  expect(screen.container.querySelector<HTMLTextAreaElement>("[data-hq-composer]")!.disabled).toBe(
+    true,
+  );
 });

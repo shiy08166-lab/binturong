@@ -28,6 +28,11 @@ export type HqWriteTransport = (payload: HqEditPayload) => Promise<HqSendOutcome
 export const HQ_MAX_SEND_ATTEMPTS = 5;
 /** Backoff before re-sending an edit whose outcome was unknown. */
 export const HQ_RETRY_BACKOFF_MS = 2000;
+/**
+ * How long a posted row may stay "pending" before a send with no live dispatch is settled as
+ * sent (the dispatch RPC normally answers within seconds).
+ */
+const HQ_STALE_DELIVERY_MS = 2 * 60 * 1000;
 
 /** One unit of queue work; the hook may batch several (built-in bootstrap + real write). */
 export interface HqWriteRequest {
@@ -172,6 +177,15 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     emit();
   };
 
+  /**
+   * A submit's registry only seeds the base. The promise that dispatches a message resolves
+   * from the render that sent it, so a later submit can carry a base older than the echo the
+   * last sync already adopted; the synced base moves forward through `sync` alone.
+   */
+  const adoptBase = (registry: HqRegistry) => {
+    if (base === null) base = registry;
+  };
+
   /** Drop every edit the synced base already mirrors (supersede-safe). */
   const reconcile = () => {
     if (base === null) return;
@@ -181,27 +195,34 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     // row) mid-flight made the reply ack a detached copy, and the rebuilt copy was re-sent
     // forever (0.1.12: ~120 restartRoomSession RPC/s, each minting another room thread id).
     let restored = false;
-    pending = pending.map((edit) => {
-      if (
-        edit.anchors !== undefined ||
-        edit.payload.kind === "markRead" ||
-        !needsRebuild.delete(edit.editId)
-      ) {
-        return edit;
-      }
-      restored = true;
-      const rebuilt = hqBuildPendingEdit(
-        edit.editId,
-        registry,
-        edit.payload,
-        edit.artifact,
-        edit.submittedAt,
-        edit.ackClass,
-      );
-      rebuilt.attempts = edit.attempts;
-      if (edit.ackedRevision !== undefined) rebuilt.ackedRevision = edit.ackedRevision;
-      return rebuilt;
-    });
+    if (needsRebuild.size > 0) {
+      // A restored edit is anchored where its queued predecessors leave the registry — where
+      // the server applies it — so an edit that changes a row a predecessor planted (a
+      // message's delivery right after it was posted) keeps its anchors.
+      let view = registry;
+      pending = pending.map((edit) => {
+        let settled = edit;
+        if (
+          needsRebuild.delete(edit.editId) &&
+          edit.anchors === undefined &&
+          edit.payload.kind !== "markRead"
+        ) {
+          restored = true;
+          settled = hqBuildPendingEdit(
+            edit.editId,
+            view,
+            edit.payload,
+            edit.artifact,
+            edit.submittedAt,
+            edit.ackClass,
+          );
+          settled.attempts = edit.attempts;
+          if (edit.ackedRevision !== undefined) settled.ackedRevision = edit.ackedRevision;
+        }
+        view = applyHqPendingEdits(view, [settled]);
+        return settled;
+      });
+    }
     const current = pending;
     pending = current.filter((edit, index) => !hqPendingEditLanded(edit, index, current, registry));
     if (restored || pending.length !== current.length) {
@@ -300,9 +321,12 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
           edit.payload.input.roomId !== roomId,
       );
     }
+    // Anchor against what the server will see: the newest synced base with every queued edit
+    // applied. Anchoring on the bare base read a follow-up (a message's delivery right after it
+    // was posted) as a no-op and dropped it before its first send.
     const edit = hqBuildPendingEdit(
       mintEditId(),
-      registry,
+      applyHqPendingEdits(base ?? registry, pending),
       request.payload,
       request.artifact,
       undefined,
@@ -313,13 +337,48 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     return edit;
   };
 
+  /**
+   * A user row the synced log still marks pending, with no delivery edit queued, belongs to a
+   * send whose outcome was lost: the app can close while the dispatch is in flight, and 0.1.12
+   * dropped the delivery edit before it was sent. The post itself was accepted, so past the
+   * in-flight window the row reads as sent.
+   */
+  const settleStaleDeliveries = (registry: HqRegistry) => {
+    const queued = new Set(
+      pending.flatMap((edit) =>
+        edit.payload.kind === "intent" && edit.payload.intent.type === "setMessageDelivery"
+          ? [edit.payload.intent.messageId]
+          : [],
+      ),
+    );
+    let settled = false;
+    for (const row of registry.messages ?? []) {
+      if (row.delivery !== "pending" || queued.has(row.id)) continue;
+      if (Date.now() - row.createdAt < HQ_STALE_DELIVERY_MS) continue;
+      enqueue(
+        {
+          payload: {
+            kind: "intent",
+            intent: { type: "setMessageDelivery", messageId: row.id, delivery: "sent" },
+          },
+        },
+        registry,
+      );
+      settled = true;
+    }
+    if (settled) {
+      emit();
+      pump();
+    }
+  };
+
   return {
     environmentId,
     pending: () => pending,
     error: () => error,
     view: (registry: HqRegistry) => applyHqPendingEdits(registry, pending),
     submit: (request, registry, send) => {
-      base = registry;
+      adoptBase(registry);
       transport = send;
       const edit = enqueue(request, registry);
       emit();
@@ -327,7 +386,7 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
       return edit.editId;
     },
     submitBatch: (requests, registry, send) => {
-      base = registry;
+      adoptBase(registry);
       transport = send;
       const ids = requests.map((request) => enqueue(request, registry).editId);
       emit();
@@ -337,6 +396,7 @@ export function createHqRegistryWriteStore(environmentId: string): HqRegistryWri
     sync: (registry) => {
       base = registry;
       reconcile();
+      settleStaleDeliveries(registry);
     },
     pump,
     subscribe: (listener) => {
