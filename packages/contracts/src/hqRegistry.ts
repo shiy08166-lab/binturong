@@ -168,6 +168,11 @@ export const HqTaskSetting = Schema.Struct({
   dependsOn: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** Who originated the dispatch: the moderator automation, the user, or the system. */
   dispatchOrigin: Schema.optional(HqTaskDispatchOrigin),
+  /**
+   * When the task entered its current status (epoch milliseconds). The follow-up reminders
+   * measure how long a task has waited for the user from this stamp; omitted on old tasks.
+   */
+  statusAt: Schema.optionalKey(Schema.Number),
 });
 export type HqTaskSetting = typeof HqTaskSetting.Type;
 
@@ -283,6 +288,13 @@ export type HqModeratorAction = typeof HqModeratorAction.Type;
  * minted from without re-parsing bodies. Shared here so the two sides cannot drift.
  */
 export const HQ_MIRROR_ROW_PREFIX = "hq-mirror:";
+
+/**
+ * Deterministic row-id prefix of the follow-up reminders (apps/server toolkits/hq/followUp):
+ * `${HQ_FOLLOW_UP_ROW_PREFIX}${key}:${step}`. A reminder only repeats what already waits, so
+ * both sides leave these rows out when they look for a room's latest real activity.
+ */
+export const HQ_FOLLOW_UP_ROW_PREFIX = "hq-followup:";
 
 /**
  * One row of a room's message log. The log is the source of truth for what was said
@@ -639,6 +651,7 @@ export function hqRegistrySetTaskStatus(
             status,
             ...(providerRef === undefined ? {} : { providerRef }),
             ...(resultRef === undefined ? {} : { resultRef }),
+            ...(refs?.at === undefined ? {} : { statusAt: refs.at }),
           }
         : current,
     ),
@@ -664,14 +677,22 @@ export function hqRegistrySetTaskStatus(
  * Insert or replace one task by id. A pure registry edit: the state machine is enforced by
  * hqRegistrySetTaskStatus, so an upsert carries whatever status the caller already validated.
  * Dependency links (dependsOn) and retry lineage (retryOf/attempt) are preserved verbatim.
+ * `at` stamps `statusAt` on a task that arrives without one, so waiting time can be measured.
  */
-export function hqRegistryUpsertTask(registry: HqRegistry, task: HqTaskSetting): HqRegistry {
-  const exists = registry.tasks.some((current) => current.id === task.id);
+export function hqRegistryUpsertTask(
+  registry: HqRegistry,
+  task: HqTaskSetting,
+  at?: number,
+): HqRegistry {
+  const existing = registry.tasks.find((current) => current.id === task.id);
+  // A replacement keeps the stamp of the status it still has; a new task gets the clock.
+  const stamp = task.statusAt ?? existing?.statusAt ?? at;
+  const stored = stamp === undefined ? task : { ...task, statusAt: stamp };
   return {
     ...registry,
-    tasks: exists
-      ? registry.tasks.map((current) => (current.id === task.id ? task : current))
-      : [...registry.tasks, task],
+    tasks: existing
+      ? registry.tasks.map((current) => (current.id === task.id ? stored : current))
+      : [...registry.tasks, stored],
   };
 }
 

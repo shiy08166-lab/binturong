@@ -1,4 +1,4 @@
-import { hqMessagesForRoom, hqUnreadMentions } from "@t3tools/contracts";
+import { HQ_FOLLOW_UP_ROW_PREFIX, hqMessagesForRoom, hqUnreadMentions } from "@t3tools/contracts";
 
 import { unreadAttention } from "./chat";
 import type { HqRegistryView } from "./registry";
@@ -18,12 +18,24 @@ export interface HqInboxItem {
   readonly roomId: string;
   /** Who or what waits, as one short line under the room name. */
   readonly title: string;
-  /** When the cause appeared. A task has no stamp, so it takes its room's latest row. */
+  /**
+   * When the cause appeared. A task takes the moment it entered its waiting status, or its
+   * room's latest row on older tasks that were saved before that stamp existed.
+   */
   readonly createdAt: number;
 }
 
 const SNIPPET_LENGTH = 80;
 const HOST_LABEL = "Binturong";
+const MINUTE_MS = 60_000;
+
+/** How long an item has waited, compact: "12m" or "1h 5m"; empty under a minute. */
+export function hqWaitedLabel(createdAt: number, now = Date.now()): string {
+  const minutes = Math.floor((now - createdAt) / MINUTE_MS);
+  if (minutes < 1) return "";
+  const hours = Math.floor(minutes / 60);
+  return hours === 0 ? `${minutes}m` : `${hours}h ${minutes % 60}m`;
+}
 
 /**
  * Everything that waits for the user, across rooms, newest first. Nothing here is
@@ -41,7 +53,9 @@ export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
 
   for (const room of registry.rooms) {
     const rows = hqMessagesForRoom(registry.messages, room.id);
-    lastActivity.set(room.id, rows.at(-1)?.createdAt ?? 0);
+    // A reminder is not activity: it must not restart the wait of a task aged by the room.
+    const activity = rows.filter((row) => !row.id.startsWith(HQ_FOLLOW_UP_ROW_PREFIX));
+    lastActivity.set(room.id, activity.at(-1)?.createdAt ?? 0);
     const mentions = hqUnreadMentions(registry.messages, registry.readMarks, room.id);
     const mentioned = new Set(mentions.map((row) => row.id));
     for (const row of mentions) {
@@ -80,7 +94,7 @@ export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
       kind,
       roomId: task.roomId,
       title: task.title,
-      createdAt: lastActivity.get(task.roomId) ?? 0,
+      createdAt: task.statusAt ?? lastActivity.get(task.roomId) ?? 0,
     });
   }
 

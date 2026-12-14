@@ -1144,7 +1144,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
               ...(mainDeps.length === 0 ? {} : { dependsOn: mainDeps }),
               dispatchOrigin: "moderator",
             };
-            let updated = hqRegistryUpsertTask(registry, mainTask);
+            let updated = hqRegistryUpsertTask(registry, mainTask, now);
             const subtaskIds: Array<string> = [];
             for (const line of lines) {
               const subId = `task-${yield* random.uuidV4()}`;
@@ -1158,7 +1158,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
                 dependsOn: [mainId],
                 dispatchOrigin: "moderator",
               };
-              updated = hqRegistryUpsertTask(updated, sub);
+              updated = hqRegistryUpsertTask(updated, sub, now);
               subtaskIds.push(subId);
             }
             // The decomposition card is posted as the moderator and lists each subtask's assignee + reason.

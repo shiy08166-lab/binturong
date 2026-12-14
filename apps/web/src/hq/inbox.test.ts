@@ -9,7 +9,7 @@ import {
   type HqTaskSetting,
 } from "@t3tools/contracts";
 
-import { hqInboxItems, type HqInboxItem } from "./inbox";
+import { hqInboxItems, hqWaitedLabel, type HqInboxItem } from "./inbox";
 import { hqRegistryToEditable, resolveHqRegistry, type HqRegistryView } from "./registry";
 
 const NOW = new Date("2026-12-14T06:00:00.000Z").getTime();
@@ -139,11 +139,49 @@ describe("hqInboxItems", () => {
     expect(summary(hqInboxItems(view))).toEqual(["join:j1", "failed:t3", "mention:m1"]);
   });
 
+  it("ages a task from the moment it entered its status, not from a later message", () => {
+    const view = saved([row({ id: "m1", body: "still chatting", createdAt: NOW - 10_000 })], {
+      tasks: [
+        task({ id: "t1", title: "Add the inbox", status: "proposed", statusAt: NOW - 12 * 60_000 }),
+      ],
+    });
+    expect(hqInboxItems(view)[0]?.createdAt).toBe(NOW - 12 * 60_000);
+  });
+
+  it("ages a task from before statusAt existed by its room's latest activity, reminders aside", () => {
+    const view = saved(
+      [
+        row({ id: "m1", body: "hello", createdAt: NOW - 30 * 60_000 }),
+        row({
+          id: "hq-followup:task:t1:0",
+          body: "Still waiting for you",
+          authorKey: "system",
+          kind: "system",
+          createdAt: NOW - 6 * 60_000,
+        }),
+      ],
+      {
+        tasks: [task({ id: "t1", title: "Add the inbox", status: "proposed" })],
+      },
+    );
+    expect(hqInboxItems(view).map((item) => item.id)).toEqual(["approval:t1"]);
+    expect(hqInboxItems(view)[0]?.createdAt).toBe(NOW - 30 * 60_000);
+  });
+
   it("empties as the user settles each cause", () => {
     const mention = row({ id: "m1", body: "@user please review", mentions: ["user"] });
     let registry: HqRegistry = hqRegistryAppendMessage(hqRegistryToEditable(null), mention);
     expect(hqInboxItems(resolveHqRegistry(registry))).toHaveLength(1);
     registry = hqRegistryMarkRead(registry, "group", mention.id);
     expect(hqInboxItems(resolveHqRegistry(registry))).toEqual([]);
+  });
+});
+
+describe("hqWaitedLabel", () => {
+  it("is empty under a minute, then minutes, then hours and minutes", () => {
+    expect(hqWaitedLabel(NOW - 59_000, NOW)).toBe("");
+    expect(hqWaitedLabel(NOW - 12 * 60_000, NOW)).toBe("12m");
+    expect(hqWaitedLabel(NOW - 65 * 60_000, NOW)).toBe("1h 5m");
+    expect(hqWaitedLabel(NOW - 125 * 60_000, NOW)).toBe("2h 5m");
   });
 });

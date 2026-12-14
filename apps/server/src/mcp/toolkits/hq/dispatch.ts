@@ -390,11 +390,15 @@ const make = Effect.gen(function* () {
         });
         const running = next.tasks.find((t) => t.id === current.id);
         if (running !== undefined) {
-          next = hqRegistryUpsertTask(next, {
-            ...running,
-            ...(prepared.branch !== null ? { branch: prepared.branch } : {}),
-            ...(prepared.worktreePath !== null ? { worktreePath: prepared.worktreePath } : {}),
-          });
+          next = hqRegistryUpsertTask(
+            next,
+            {
+              ...running,
+              ...(prepared.branch !== null ? { branch: prepared.branch } : {}),
+              ...(prepared.worktreePath !== null ? { worktreePath: prepared.worktreePath } : {}),
+            },
+            now,
+          );
         }
 
         // AC-04/08/27 "one scoop visible": the dispatch audit row carries the FULL scoped prompt.

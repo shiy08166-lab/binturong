@@ -242,6 +242,7 @@ export function HqRegistrySettingsPanel() {
       title,
       roomId: newTaskRoomId,
       status: "proposed",
+      statusAt: Date.now(),
       ...(newTaskAgentKey.length > 0 ? { agentKey: newTaskAgentKey } : {}),
     };
     submitIntent({ type: "upsertTask", task });

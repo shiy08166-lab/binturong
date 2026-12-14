@@ -95,6 +95,7 @@ import {
   HqModeratorReactor,
   layer as HqModeratorReactorLayer,
 } from "./orchestration-v2/HqModeratorReactor.ts";
+import * as HqFollowUpReactor from "./orchestration-v2/HqFollowUpReactor.ts";
 import { layer as hqRegistryEventsLayer } from "./mcp/toolkits/hq/registryEvents.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -758,6 +759,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provide(RuntimeLayer.layerProjectService),
   ),
+  // t23: remind the user about tasks and join requests that keep waiting for a decision.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqFollowUpReactor.HqFollowUpReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(HqFollowUpReactor.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,

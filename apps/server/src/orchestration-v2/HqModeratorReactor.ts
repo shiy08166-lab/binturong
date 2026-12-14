@@ -928,7 +928,7 @@ const make = Effect.gen(function* () {
         persistRegistryChange((fresh) =>
           Effect.succeed({
             persist: true,
-            registry: hqRegistryUpsertTask(fresh, task),
+            registry: hqRegistryUpsertTask(fresh, task, now),
             roomId: room.id,
             rows: [],
             finish: () => Effect.void,
