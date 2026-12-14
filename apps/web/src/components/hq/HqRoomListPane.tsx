@@ -1,5 +1,5 @@
 import { Pin, Search, UsersRound, X } from "lucide-react";
-import { msg, T } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 import { m } from "../../i18n/messages";
 import { useState, type ReactNode } from "react";
 
@@ -8,10 +8,12 @@ import { hqMessagesForRoom, hqUnreadCount, hqUnreadMentions } from "@t3tools/con
 import { formatRelativeTime } from "../../hq/chat";
 import { hqInboxItems } from "../../hq/inbox";
 import { hqDirectRoom, hqRoomTree, type HqRegistryView, type HqRoom } from "../../hq/registry";
+import { hqRunningSummary } from "../../hq/running";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { HqAgentAvatar, HqRoomAvatar } from "./HqAvatar";
 import { HqInbox } from "./HqInbox";
@@ -31,6 +33,8 @@ export function HqRoomListPane(props: {
   readonly machineLabels: ReadonlyMap<string, string>;
   readonly management: ReactNode;
   readonly now: number;
+  /** The section shown first; the list of rooms unless a caller needs another. */
+  readonly initialTab?: HqListTab;
 }) {
   const {
     registry,
@@ -44,14 +48,21 @@ export function HqRoomListPane(props: {
     machineLabels,
     management,
     now,
+    initialTab = "messages",
   } = props;
-  const [tab, setTab] = useState<HqListTab>("messages");
+  const [tab, setTab] = useState<HqListTab>(initialTab);
   const [query, setQuery] = useState("");
   const [selectedContacts, setSelectedContacts] = useState<ReadonlySet<string>>(new Set());
+  const gt = useGT();
 
   const tree = hqRoomTree(registry.rooms);
   const needle = query.trim().toLowerCase();
   const inbox = hqInboxItems(registry);
+  // "Working" comes from the task board, not from presence: a contact with a running
+  // task is working even while its session shows offline.
+  const running = hqRunningSummary(registry.tasks);
+  const runningLabel = (count: number) =>
+    gt("{count, plural, one {# task running} other {# tasks running}}", { count });
 
   const roomMatches = (room: HqRoom): boolean => {
     if (needle.length === 0) return true;
@@ -88,8 +99,21 @@ export function HqRoomListPane(props: {
   return (
     <div className="flex h-full min-h-0 flex-col" data-hq-list-pane>
       <div className="flex flex-col gap-2 px-2 pt-2">
-        <h1 className="px-1 text-base font-semibold">
+        <h1 className="flex items-center gap-2 px-1 text-base font-semibold">
           <T>Contacts</T>
+          {running.total > 0 ? (
+            <Badge
+              size="sm"
+              variant="info"
+              className="ml-auto shrink-0"
+              title={runningLabel(running.total)}
+              aria-label={runningLabel(running.total)}
+              data-hq-running-total={running.total}
+            >
+              <Spinner aria-hidden="true" />
+              {running.total}
+            </Badge>
+          ) : null}
         </h1>
         <ToggleGroup
           variant="segmented"
@@ -158,6 +182,7 @@ export function HqRoomListPane(props: {
             const last = rows.at(-1);
             const unread = hqUnreadCount(registry.messages, registry.readMarks, room.id);
             const unreadMentions = hqUnreadMentions(registry.messages, registry.readMarks, room.id);
+            const roomRunning = running.byRoom.get(room.id) ?? 0;
             const previewAuthor =
               last === undefined
                 ? undefined
@@ -187,6 +212,19 @@ export function HqRoomListPane(props: {
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1">
                       <span className="truncate text-sm font-medium">{room.name}</span>
+                      {roomRunning > 0 ? (
+                        <Badge
+                          size="sm"
+                          variant="info"
+                          className="ml-auto shrink-0"
+                          title={runningLabel(roomRunning)}
+                          aria-label={runningLabel(roomRunning)}
+                          data-hq-running={roomRunning}
+                        >
+                          <Spinner aria-hidden="true" />
+                          {roomRunning}
+                        </Badge>
+                      ) : null}
                       {last ? (
                         <span className="text-muted-foreground ml-auto shrink-0 text-2xs">
                           {formatRelativeTime(last.createdAt, now)}
@@ -271,6 +309,7 @@ export function HqRoomListPane(props: {
             )
             .map((agent) => {
               const online = onlineKeys.has(agent.key);
+              const working = running.byAgent.get(agent.key) ?? 0;
               const checked = selectedContacts.has(agent.key);
               const direct = hqDirectRoom(registry.rooms, agent);
               const current = direct !== undefined && selectedRoomId === direct.id;
@@ -287,6 +326,7 @@ export function HqRoomListPane(props: {
                   )}
                   data-hq-contact={agent.key}
                   data-hq-online={online ? "true" : "false"}
+                  data-hq-working={working > 0 ? working : undefined}
                 >
                   <input
                     type="checkbox"
@@ -304,7 +344,15 @@ export function HqRoomListPane(props: {
                   >
                     <HqAgentAvatar agent={agent} online={online} className={undefined} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{agent.name}</span>
+                      <span className="flex items-center gap-1">
+                        <span className="truncate text-sm font-medium">{agent.name}</span>
+                        {working > 0 ? (
+                          <Badge size="sm" variant="info" className="ml-auto shrink-0">
+                            {m(msg("Working"))}
+                            {working > 1 ? ` ×${working}` : null}
+                          </Badge>
+                        ) : null}
+                      </span>
                       <span className="text-muted-foreground block truncate text-xs">
                         {agent.model} · {online ? m(msg("online")) : m(msg("offline"))}
                         {machine === null ? null : ` · ${machine}`}

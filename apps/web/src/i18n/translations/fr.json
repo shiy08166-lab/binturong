@@ -5802,6 +5802,7 @@
   "4afce278f7777bc5": "Sélectionner {name} pour un groupe",
   "6e4b9080250290c0": "en ligne",
   "f0cdc6e629fe2c45": "hors ligne",
+  "f25b01672fa6c40c": "{count, plural, one {# tâche en cours} other {# tâches en cours}}",
   "e340cf194b1d904d": "Contacts",
   "f01b01e00da2f12b": "Messages",
   "9f90d63bcad3e2a7": "Gérer",

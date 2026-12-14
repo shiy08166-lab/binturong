@@ -33,6 +33,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as Settings from "../../../serverSettings.ts";
 import { HqDispatchService, layer as dispatchLayer } from "./dispatch.ts";
 import { invalidRequest } from "./registryWrite.ts";
+import { withHqStandingRules } from "./standingRules.ts";
 
 const codexAgent: HqAgentSetting = {
   key: "codex",
@@ -262,8 +263,9 @@ describe("HQ headless dispatch lifecycle (Step 8, KD3)", () => {
           text: string;
           workspaceStrategy: { type: string; baseRef: string };
         };
-        // AC-16: the only inbound is the scoped prompt, never unrelated room history.
-        expect(initial.text).toBe("Scoped prompt: fix the parser.");
+        // AC-16: the only inbound is the scoped prompt plus the standing rules, never
+        // unrelated room history.
+        expect(initial.text).toBe(withHqStandingRules("Scoped prompt: fix the parser."));
         expect(initial.workspaceStrategy.type).toBe("worktree");
         expect(initial.workspaceStrategy.baseRef).toBe("abc123");
       }),

@@ -45,7 +45,10 @@ function registryWith(rows: readonly HqMessageSetting[]): HqRegistryView {
   return resolveHqRegistry(registry);
 }
 
-function renderList(registry: HqRegistryView): string {
+function renderList(
+  registry: HqRegistryView,
+  initialTab: "messages" | "contacts" = "messages",
+): string {
   return renderToStaticMarkup(
     <GTProvider locale="en" translations={{}}>
       <HqRoomListPane
@@ -60,6 +63,7 @@ function renderList(registry: HqRegistryView): string {
         onCreateGroup={() => undefined}
         management={null}
         now={NOW}
+        initialTab={initialTab}
       />
     </GTProvider>,
   );
@@ -117,6 +121,45 @@ describe("HqRoomListPane", () => {
     expect(html).toContain('data-hq-inbox-kind="mention"');
     expect(html).toContain('data-hq-inbox-kind="failed"');
     expect(html.indexOf("data-hq-inbox")).toBeLessThan(html.indexOf('data-hq-room="group"'));
+  });
+
+  it("shows who is working from the task board, apart from who is online", () => {
+    let registry: HqRegistry = hqRegistryToEditable(null);
+    registry = {
+      ...registry,
+      tasks: [
+        {
+          id: "t1",
+          title: "Fix the flaky test",
+          roomId: "group",
+          status: "running",
+          agentKey: "dsh",
+        },
+        { id: "t2", title: "Add the inbox", roomId: "group", status: "running", agentKey: "dsh" },
+        {
+          id: "t3",
+          title: "Write the notes",
+          roomId: "group",
+          status: "running",
+          agentKey: "claude",
+        },
+        { id: "t4", title: "Review", roomId: "group", status: "proposed", agentKey: "codex" },
+      ],
+    };
+    const view = resolveHqRegistry(registry);
+
+    const rooms = renderList(view);
+    expect(rooms).toContain('data-hq-running-total="3"');
+    expect(rooms).toContain('data-hq-running="3"');
+
+    // Nobody is online here, so "working" can only come from the running tasks.
+    const contacts = renderList(view, "contacts");
+    expect(contacts).toMatch(/data-hq-contact="dsh"(?: [^>]*)* data-hq-working="2"/);
+    expect(contacts).toMatch(/data-hq-contact="claude"(?: [^>]*)* data-hq-working="1"/);
+    expect(contacts).toMatch(/data-hq-contact="codex"(?![^>]*data-hq-working)/);
+    expect(contacts).toContain("Working ×2");
+
+    expect(renderList(registryWith([]))).not.toContain("data-hq-running");
   });
 
   it("shows no inbox while nothing waits for the user", () => {

@@ -5782,6 +5782,7 @@
   "4afce278f7777bc5": "그룹에 {name} 선택",
   "6e4b9080250290c0": "온라인",
   "f0cdc6e629fe2c45": "오프라인",
+  "f25b01672fa6c40c": "{count, plural, other {작업 {count}개 실행 중}}",
   "e340cf194b1d904d": "Contacts",
   "f01b01e00da2f12b": "메시지",
   "9f90d63bcad3e2a7": "관리",

@@ -5784,6 +5784,7 @@
   "4afce278f7777bc5": "グループに {name} を選択",
   "6e4b9080250290c0": "オンライン",
   "f0cdc6e629fe2c45": "オフライン",
+  "f25b01672fa6c40c": "{count, plural, other {{count} 件のタスクを実行中}}",
   "e340cf194b1d904d": "Contacts",
   "f01b01e00da2f12b": "メッセージ",
   "9f90d63bcad3e2a7": "管理",

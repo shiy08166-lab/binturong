@@ -32,6 +32,7 @@ import { appendModeratorRecord, runModerator } from "../mcp/toolkits/hq/moderato
 import * as HqDispatch from "../mcp/toolkits/hq/dispatch.ts";
 import { HqRegistryEvents, type HqRegistryWriteEvent } from "../mcp/toolkits/hq/registryEvents.ts";
 import { persistRegistryChange } from "../mcp/toolkits/hq/registryWrite.ts";
+import { withHqStandingRules } from "../mcp/toolkits/hq/standingRules.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -642,7 +643,7 @@ const make = Effect.gen(function* () {
       triggerLines.push(`Steering target: ${bodySlice(trigger.target.body)}`);
     }
     triggerLines.push(`Message: ${bodySlice(row.body)}`);
-    return [
+    const scoped = [
       `You are "${moderator.name}", the moderator of the HQ group room "${room.name}".`,
       "",
       "## Room goal",
@@ -664,16 +665,19 @@ const make = Effect.gen(function* () {
       "t3_hq_task_create to decompose work, t3_hq_dispatch to run a task. Keep replies",
       "short; raise an attention row only when a human decision is needed.",
     ].join("\n");
+    return withHqStandingRules(scoped);
   };
 
   const buildDirectPrompt = (room: HqDirectRoom, row: HqMessageSetting): string =>
-    [
-      "## User request",
-      bodySlice(row.body),
-      "",
-      "Work on this request directly. Reply into the direct room with t3_hq_post when",
-      "you have news; keep replies short.",
-    ].join("\n");
+    withHqStandingRules(
+      [
+        "## User request",
+        bodySlice(row.body),
+        "",
+        "Work on this request directly. Reply into the direct room with t3_hq_post when",
+        "you have news; keep replies short.",
+      ].join("\n"),
+    );
 
   const buildSynthesisPrompt = (
     room: HqGroupRoom,
@@ -688,7 +692,7 @@ const make = Effect.gen(function* () {
           task.resultRef === undefined ? "" : ` (result: ${task.resultRef})`
         }`,
     );
-    return [
+    const text = [
       `You are "${moderator.name}", the moderator of the HQ group room "${room.name}".`,
       "",
       complete ? "## Batch synthesis" : "## Batch progress",
@@ -699,6 +703,7 @@ const make = Effect.gen(function* () {
         ? 'Post the synthesis card into this room with t3_hq_post: kind "result", one line per subtask with its conclusion and the contact that ran it (signature), then your overall conclusion for the user.'
         : "Post a short progress note into this room with t3_hq_post when it helps the user; wait for the remaining work otherwise.",
     ].join("\n");
+    return withHqStandingRules(text);
   };
 
   const dispatchRound = Effect.fn("HqModeratorReactor.dispatchRound")(function* (

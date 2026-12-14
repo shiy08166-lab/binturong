@@ -5802,6 +5802,7 @@
   "4afce278f7777bc5": "Välj {name} för en grupp",
   "6e4b9080250290c0": "online",
   "f0cdc6e629fe2c45": "offline",
+  "f25b01672fa6c40c": "{count, plural, one {# pågående uppgift} other {# pågående uppgifter}}",
   "e340cf194b1d904d": "Contacts",
   "f01b01e00da2f12b": "Meddelanden",
   "9f90d63bcad3e2a7": "Hantera",

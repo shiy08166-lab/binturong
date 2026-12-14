@@ -543,6 +543,9 @@ describe("HqModeratorReactor", () => {
       expect(harness.seatRounds[0]?.text).toContain("@mod please look at this");
       expect(harness.seatRounds[0]?.text).toContain("Act on this trigger");
       expect(harness.seatRounds[0]?.text).toContain("t3_hq_post");
+      // Every round prompt ends with the standing rules, whatever else it says.
+      expect(harness.seatRounds[0]?.text).toContain("## Standing rules");
+      expect(harness.seatRounds[0]?.text).toMatch(/\n## Standing rules\n1\. [\s\S]*$/);
       const rebind = harness.written[0]?.hqRegistry;
       expect(rebind?.agents.find((agent) => agent.key === "mod")?.seatThreadId).toBe(
         "server:hq-moderator-seat:mod",
@@ -731,6 +734,7 @@ describe("HqModeratorReactor", () => {
       expect(harness.dispatched[0]?.projectId).toBe("project:mcp-test");
       expect(harness.dispatched[0]?.prompt).toContain("## User request");
       expect(harness.dispatched[0]?.prompt).toContain("Please fix the flaky test");
+      expect(harness.dispatched[0]?.prompt).toContain("## Standing rules");
       const task = harness.registry().tasks[0];
       expect(task?.status).toBe("running");
       expect(task?.providerRef).toBe(harness.handlerChildren[0]);
@@ -867,6 +871,7 @@ describe("HqModeratorReactor", () => {
       expect(stageC.seatRounds).toHaveLength(1);
       expect(stageC.seatRounds[0]?.text).toContain("Batch synthesis");
       expect(stageC.seatRounds[0]?.text).toContain("Post the synthesis card");
+      expect(stageC.seatRounds[0]?.text).toContain("## Standing rules");
       expect(stageC.registry().observations[0]?.summary).toBe(
         "hq-mod-round:g1:synthesis:run:run-c batch=task-1",
       );

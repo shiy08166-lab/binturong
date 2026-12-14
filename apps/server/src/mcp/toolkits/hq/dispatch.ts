@@ -36,6 +36,7 @@ import {
   type HqDispatchOptions,
 } from "./capabilities.ts";
 import { invalidRequest, persistRegistryChange, type HqRegistryChange } from "./registryWrite.ts";
+import { withHqStandingRules } from "./standingRules.ts";
 
 /**
  * HQ headless dispatch (Step 8/KD3): resolve C5 → guard base ref → worktree thread.create +
@@ -307,6 +308,8 @@ const make = Effect.gen(function* () {
 
     // Spawn the dedicated child: system/server, worktree, NO seatThreadId, NO HQ MCP credentials.
     const messageId = hqDispatchMessageId(input.task.id, input.agent.key);
+    // The seat gets the scoped prompt plus the standing rules; the audit row shows the same text.
+    const prompt = withHqStandingRules(input.prompt);
     const created = yield* threads
       .dispatch({
         type: "thread.create",
@@ -323,7 +326,7 @@ const make = Effect.gen(function* () {
         worktreePath: null,
         initialMessage: {
           messageId,
-          text: input.prompt,
+          text: prompt,
           attachments: [],
           workspaceStrategy: {
             type: "worktree",
@@ -403,7 +406,7 @@ const make = Effect.gen(function* () {
           body:
             `Dispatched "${input.task.title}" to ${input.agent.name} on ` +
             `${resolved.modelSelection.instanceId}/${resolved.modelSelection.model}. ${resolved.reason}\n\n` +
-            `Scoped prompt:\n${input.prompt}`,
+            `Scoped prompt:\n${prompt}`,
           mentions: [],
           createdAt: now,
           delivery: "sent",
