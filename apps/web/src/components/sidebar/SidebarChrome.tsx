@@ -11,7 +11,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -20,6 +20,7 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { hqEntryEnabled } from "../../onboarding/hqMode.logic";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3AppIcon } from "../T3AppIcon";
 import {
@@ -235,6 +236,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  // Coding mode opts out of rooms; Settings → HQ contacts turns the entry back on.
+  const hqMode = useClientSettings((settings) => settings.hqMode);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -281,14 +284,16 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
-          <SidebarUtilityItem
-            icon={<MessagesSquareIcon />}
-            label={gt("Contacts")}
-            onClick={() => {
-              closeMobileSidebar();
-              void navigate({ to: "/hq/$roomId", params: { roomId: "group" } });
-            }}
-          />
+          {hqEntryEnabled(hqMode) ? (
+            <SidebarUtilityItem
+              icon={<MessagesSquareIcon />}
+              label={gt("Contacts")}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/hq/$roomId", params: { roomId: "group" } });
+              }}
+            />
+          ) : null}
           <SidebarUtilityItem
             icon={<SettingsIcon />}
             label={gt("Settings")}

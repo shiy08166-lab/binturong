@@ -1228,6 +1228,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "hq-rooms-sidebar-entry",
+    title: msg("Show rooms in the sidebar"),
+    to: "/settings/hq",
+    targetId: "hq-rooms",
+    searchTerms: [
+      msg(
+        "hq contacts chat rooms group chats sidebar entry coding mode switch opt in threads workspace",
+      ),
+    ],
+  },
+  {
     id: "git-fetch-interval",
     title: msg("Git fetch interval"),
     to: "/settings/maintenance",

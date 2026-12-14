@@ -19,6 +19,8 @@ import {
   hqRoomTree,
 } from "../../hq/registry";
 import { useHqRegistryWrite } from "../../hooks/useHqRegistryWrite";
+import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import { hqEntryEnabled } from "../../onboarding/hqMode.logic";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import type {
   HqAgent,
@@ -34,6 +36,7 @@ import { HqMachineSelect } from "../hq/HqMachineSelect";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
 // Module scope: impure id/timestamp generation stays out of the component
@@ -193,6 +196,8 @@ function TagsField({
  */
 export function HqRegistrySettingsPanel() {
   const gt = useGT();
+  // Coding mode opts out of rooms; this switch is the way back once the sidebar entry is hidden.
+  const hqMode = useClientSettings((settings) => settings.hqMode);
   // Step 5: every edit queues one intent (settings keep replace-the-built-in semantics,
   // so no materializeBuiltIn here). `editable` stays the raw registry + queued writes.
   const {
@@ -597,6 +602,21 @@ export function HqRegistrySettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="hq-rooms" title={gt("Rooms")}>
+        <SettingsRow
+          title={gt("Show rooms in the sidebar")}
+          description={gt(
+            "Off keeps threads as the whole workspace and hides the rooms entry. Turn it back on here anytime.",
+          )}
+          control={
+            <Switch
+              checked={hqEntryEnabled(hqMode)}
+              onCheckedChange={(checked) => {
+                void updateClientSettings({ hqMode: checked ? "rooms" : "coding" });
+              }}
+              aria-label={gt("Show rooms in the sidebar")}
+            />
+          }
+        />
         {tree.map(({ room, depth }) => {
           const parentRoomId = room.parentRoomId ?? TOP_LEVEL;
           const parentOptions = hqRoomParentOptions(registry.rooms, room.id);

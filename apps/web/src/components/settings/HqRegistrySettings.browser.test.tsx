@@ -9,13 +9,15 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { hqRegistryWriteStoreFor } from "../../state/hqRegistryWriteStore";
 import { HqRegistrySettingsPanel } from "./HqRegistrySettings";
 
 const state = vi.hoisted(() => ({
   send: vi.fn(),
   updateSettings: vi.fn(),
+  updateClientSettings: vi.fn(),
+  hqMode: "rooms",
   settings: { hqRegistry: undefined as unknown },
   environmentId: undefined as unknown,
 }));
@@ -35,6 +37,9 @@ vi.mock("../../hooks/useSettings", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useSettings")>()),
   usePrimarySettings: (selector: (settings: unknown) => unknown) => selector(state.settings),
   useUpdatePrimarySettings: () => state.updateSettings,
+  useClientSettings: (selector: (settings: { hqMode: string }) => unknown) =>
+    selector({ hqMode: state.hqMode }),
+  updateClientSettings: state.updateClientSettings,
 }));
 
 vi.mock("../../state/environments", async (importOriginal) => ({
@@ -70,9 +75,33 @@ function resetProbe(): void {
   state.settings = { hqRegistry: fixture };
   state.send.mockReset();
   state.updateSettings.mockReset();
+  state.updateClientSettings.mockReset().mockResolvedValue(undefined);
+  state.hqMode = "rooms";
   state.send.mockResolvedValue({ _tag: "Success", value: { accepted: true, revision: 1 } });
   hqRegistryWriteStoreFor(String(state.environmentId)).reset();
 }
+
+it("turns the rooms entry back on from the rooms section after setup chose coding", async () => {
+  resetProbe();
+  state.hqMode = "coding";
+  await using screen = await render(<HqRegistrySettingsPanel />);
+
+  const toggle = screen.getByRole("switch", { name: "Show rooms in the sidebar" });
+  await expect.element(toggle).not.toBeChecked();
+  // Without the stylesheet the thumb has no size, so the click is sent to the element itself.
+  await act(() => (toggle.element() as HTMLElement).click());
+  expect(state.updateClientSettings).toHaveBeenCalledWith({ hqMode: "rooms" });
+});
+
+it("keeps the rooms entry on by default and lets it be switched off", async () => {
+  resetProbe();
+  await using screen = await render(<HqRegistrySettingsPanel />);
+
+  const toggle = screen.getByRole("switch", { name: "Show rooms in the sidebar" });
+  await expect.element(toggle).toBeChecked();
+  await act(() => (toggle.element() as HTMLElement).click());
+  expect(state.updateClientSettings).toHaveBeenCalledWith({ hqMode: "coding" });
+});
 
 it("submits the contact form as an addAgent RPC intent instead of overwriting the registry", async () => {
   resetProbe();

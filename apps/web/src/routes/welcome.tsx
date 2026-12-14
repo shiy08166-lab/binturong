@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
+import { resolveOnboardingLanding } from "../onboarding/hqMode.logic";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 
@@ -47,10 +48,15 @@ function WelcomeRouteView() {
     <WelcomePage
       key={environmentId}
       environmentId={environmentId}
-      onDone={async (projectRef) => {
+      onDone={async (projectRef, hqMode) => {
         setDismissed(true);
-        if (projectRef !== undefined) {
-          await openNewThread(projectRef, { replace: true }).catch(() =>
+        const landing = resolveOnboardingLanding(hqMode, projectRef);
+        if (landing.kind === "rooms") {
+          await navigate({ to: "/hq/$roomId", params: { roomId: "group" }, replace: true });
+          return;
+        }
+        if (landing.kind === "thread") {
+          await openNewThread(landing.projectRef, { replace: true }).catch(() =>
             navigate({ to: "/", replace: true }),
           );
           return;

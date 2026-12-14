@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   AgentSessionProjectCandidate,
   EnvironmentId,
+  HqMode,
   ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
@@ -52,6 +53,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
+import { DEFAULT_ONBOARDING_HQ_MODE } from "../../onboarding/hqMode.logic";
 import {
   groupOnboardingProjects,
   partitionOnboardingProjects,
@@ -125,14 +127,15 @@ const SCAN_LIMIT_MESSAGE = msg(
 
 /**
  * First-run page for one computer: its agents, the projects found in agent history, and the
- * phone app. Every part is optional except one ready agent to start chatting.
+ * phone app, preceded by the layout choice. Every part is optional except one ready agent to
+ * start chatting.
  */
 export function WelcomePage({
   environmentId,
   onDone,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly onDone: (projectRef?: ScopedProjectRef) => void | Promise<void>;
+  readonly onDone: (projectRef?: ScopedProjectRef, hqMode?: HqMode) => void | Promise<void>;
 }) {
   const { environments } = useEnvironments();
   const gt = useGT();
@@ -152,6 +155,8 @@ export function WelcomePage({
     policy: useManagedPolicy(environmentId),
   });
   const scans = useProjectScans([environmentId]);
+  // Sent with the completion, so the landing and the sidebar agree without a second write.
+  const [hqMode, setHqMode] = useState<HqMode>(DEFAULT_ONBOARDING_HQ_MODE);
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
@@ -196,7 +201,7 @@ export function WelcomePage({
     }
 
     holdPageRef.current = true;
-    const completion = completeOnboarding()
+    const completion = completeOnboarding(hqMode)
       .then(async () => {
         if (completionErrorToastIdRef.current !== null) {
           toastManager.close(completionErrorToastIdRef.current);
@@ -204,7 +209,7 @@ export function WelcomePage({
         }
         // Release before onDone so its own navigation is not blocked.
         holdPageRef.current = false;
-        await onDone(projectRef);
+        await onDone(projectRef, hqMode);
         if (!keepChoicesRef.current) setImportSelection(null);
         if (importWarning) {
           toastManager.add({
@@ -298,6 +303,7 @@ export function WelcomePage({
               </T>
             </span>
             <div className="mt-10 border-t border-border/60">
+              <ModeSection value={hqMode} onPick={setHqMode} />
               <AgentsSection
                 environmentId={environmentId}
                 label={label}
@@ -390,6 +396,81 @@ function WelcomeSection({
       <h2 className="text-sm leading-10 text-muted-foreground">{title}</h2>
       <div className="min-w-0">{children}</div>
     </section>
+  );
+}
+
+const HQ_MODE_CARDS: ReadonlyArray<{
+  readonly mode: HqMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    mode: "coding",
+    title: msg("Multi-thread coding"),
+    description: msg(
+      "The classic thread flow: start sessions, run them side by side, see everything at once. Rooms stay one switch away in Settings.",
+    ),
+  },
+  {
+    mode: "rooms",
+    title: msg("Chat rooms"),
+    description: msg(
+      "Group chats where you and the agents solve tasks together. A host assigns work, follows up and reports back.",
+    ),
+  },
+];
+
+// Two cards as one radio set, so a screen reader announces which of them is picked.
+function ModeSection({
+  value,
+  onPick,
+}: {
+  readonly value: HqMode;
+  readonly onPick: (mode: HqMode) => void;
+}) {
+  const gt = useGT();
+  return (
+    <WelcomeSection title={gt("Mode")}>
+      <div
+        role="radiogroup"
+        aria-label={gt("How do you want to work?")}
+        className="grid gap-2 sm:grid-cols-2"
+      >
+        {HQ_MODE_CARDS.map((card) => {
+          const checked = card.mode === value;
+          return (
+            <button
+              key={card.mode}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              data-hq-mode={card.mode}
+              onClick={() => onPick(card.mode)}
+              className={cn(
+                "flex min-h-0 items-start gap-3 rounded-lg border p-3 text-left transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                  checked ? "border-primary" : "border-muted-foreground/40",
+                )}
+              >
+                {checked ? <span className="size-2 rounded-full bg-primary" /> : null}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-foreground">{card.title}</span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                  {card.description}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </WelcomeSection>
   );
 }
 

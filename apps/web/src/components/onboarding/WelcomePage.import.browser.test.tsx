@@ -437,7 +437,7 @@ it("finishes setup without landing when the imported project never reaches the c
 
   await click("Import 1 project and start");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
-  expect(state.onDone).toHaveBeenCalledWith(undefined);
+  expect(state.onDone).toHaveBeenCalledWith(undefined, "coding");
   // The retry skips the project it already imported, but still counts its thread.
   await vi.waitFor(() =>
     expect(toastAdd).toHaveBeenCalledWith(
@@ -455,6 +455,38 @@ it("waits for a ready agent to start, and Start without an agent still finishes 
   await click("Start without an agent");
   await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
   expect(state.createProject).toHaveBeenCalledTimes(2);
+});
+
+it("asks how to work before setup and saves the coding flow unless rooms are picked", async () => {
+  using _now = setup();
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
+  await using _screen = await mountWelcome();
+  const cards = [...document.querySelectorAll<HTMLElement>('[role="radio"]')];
+  expect(cards.map((card) => card.getAttribute("data-hq-mode"))).toEqual(["coding", "rooms"]);
+  expect(cards.map((card) => card.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+
+  await click("Start without an agent");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.completeOnboarding).toHaveBeenCalledWith("coding");
+  // The two found projects are still imported; only the landing differs.
+  expect(state.onDone).toHaveBeenCalledWith(expect.anything(), "coding");
+});
+
+it("hands the rooms choice to the landing when it is picked", async () => {
+  using _now = setup();
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
+  await using _screen = await mountWelcome();
+  const rooms = document.querySelector<HTMLElement>('[role="radio"][data-hq-mode="rooms"]');
+  await act(async () => rooms?.click());
+  expect(rooms?.getAttribute("aria-checked")).toBe("true");
+  expect(
+    document.querySelector('[role="radio"][data-hq-mode="coding"]')?.getAttribute("aria-checked"),
+  ).toBe("false");
+
+  await click("Start without an agent");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.completeOnboarding).toHaveBeenCalledWith("rooms");
+  expect(state.onDone).toHaveBeenCalledWith(expect.anything(), "rooms");
 });
 
 it("blocks leaving the page until the imported projects have landed", async () => {

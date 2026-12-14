@@ -282,6 +282,15 @@ export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-c
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
 
+/**
+ * How the workspace is laid out. "coding" is the classic multi-thread flow with HQ rooms
+ * opt-in; "rooms" keeps the rooms entry in the sidebar.
+ */
+export const HqMode = Schema.Literals(["coding", "rooms"]);
+export type HqMode = typeof HqMode.Type;
+// Installs that never chose keep the rooms entry they already have; onboarding writes a choice.
+const DEFAULT_HQ_MODE: HqMode = "rooms";
+
 const LegacyConfirmQuit = Schema.Boolean.pipe(
   Schema.decodeTo(
     QuitConfirmationMode,
@@ -504,6 +513,7 @@ export const ClientSettingsSchema = Schema.Struct({
   onboardingCompletedAt: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  hqMode: HqMode.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_HQ_MODE))),
   persistComposerContextStrip: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2083,6 +2093,7 @@ export const ClientSettingsPatch = Schema.Struct({
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  hqMode: Schema.optionalKey(HqMode),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),
   fontSizeCode: Schema.optionalKey(CodeFontSize),
