@@ -412,49 +412,46 @@ export function HqRegistrySettingsPanel() {
                   ? " · " + gt("Seat auto-provisions")
                   : "")
               }
-              control={
-                <div className="flex items-center gap-2">
-                  <NameField
-                    label={gt("Contact name") + " " + agent.key}
-                    value={agent.name}
-                    onCommit={(name) =>
-                      submitIntent({ type: "addAgent", agent: { ...agent, name } })
-                    }
-                  />
-                  <TagsField
-                    label={gt("Capability tags") + " " + agent.key}
-                    value={hqAgentCapabilityTags(agent)}
-                    onCommit={(capabilityTags) =>
-                      submitIntent({
-                        type: "setCapabilityTags",
-                        agentKey: agent.key,
-                        capabilityTags: [...capabilityTags],
-                      })
-                    }
-                  />
-                  <HqMachineSelect
-                    label={gt("Machine") + " " + agent.key}
-                    value={agent.environmentId}
-                    onChange={(environmentId) => {
-                      const { environmentId: _previous, ...rest } = agent;
-                      submitIntent({
-                        type: "addAgent",
-                        agent: environmentId === undefined ? rest : { ...rest, environmentId },
-                      });
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost-destructive"
-                    aria-label={gt("Remove") + " " + agent.name}
-                    onClick={() => submitIntent({ type: "removeAgent", agentKey: agent.key })}
-                  >
-                    {gt("Remove")}
-                  </Button>
-                </div>
-              }
-            />
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <NameField
+                  label={gt("Contact name") + " " + agent.key}
+                  value={agent.name}
+                  onCommit={(name) => submitIntent({ type: "addAgent", agent: { ...agent, name } })}
+                />
+                <TagsField
+                  label={gt("Capability tags") + " " + agent.key}
+                  value={hqAgentCapabilityTags(agent)}
+                  onCommit={(capabilityTags) =>
+                    submitIntent({
+                      type: "setCapabilityTags",
+                      agentKey: agent.key,
+                      capabilityTags: [...capabilityTags],
+                    })
+                  }
+                />
+                <HqMachineSelect
+                  label={gt("Machine") + " " + agent.key}
+                  value={agent.environmentId}
+                  onChange={(environmentId) => {
+                    const { environmentId: _previous, ...rest } = agent;
+                    submitIntent({
+                      type: "addAgent",
+                      agent: environmentId === undefined ? rest : { ...rest, environmentId },
+                    });
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost-destructive"
+                  aria-label={gt("Remove") + " " + agent.name}
+                  onClick={() => submitIntent({ type: "removeAgent", agentKey: agent.key })}
+                >
+                  {gt("Remove")}
+                </Button>
+              </div>
+            </SettingsRow>
           ))
         )}
         <SettingsRow
@@ -462,58 +459,54 @@ export function HqRegistrySettingsPanel() {
           description={gt(
             "Register an agent without restarting: pick a transport and it joins every group room. Provider-instance-backed contacts are dispatchable next round; the seat thread is provisioned automatically.",
           )}
-          control={
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label={gt("Contact key")}
-                className="w-24"
-                placeholder={gt("Key")}
-                value={newAgentKey}
-                onChange={(event) => setNewAgentKey(event.target.value)}
-              />
-              <Input
-                aria-label={gt("Contact display name")}
-                className="w-32"
-                placeholder={gt("Name")}
-                value={newAgentName}
-                onChange={(event) => setNewAgentName(event.target.value)}
-              />
-              <Select
-                value={newAgentTransport}
-                onValueChange={(value) => setNewAgentTransport(value as HqAgentTransport)}
-              >
-                <SelectTrigger size="sm" className="w-28" aria-label={gt("Contact transport")}>
-                  <SelectValue>
-                    {(value: HqAgentTransport | null) => value ?? "mcp-seat"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {HQ_AGENT_TRANSPORTS.map((transport) => (
-                    <SelectItem key={transport} value={transport}>
-                      {transport}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Input
-                aria-label={gt("Contact thread id")}
-                className="w-56"
-                placeholder={gt("Auto-provisioned if blank")}
-                value={newAgentThread}
-                onChange={(event) => setNewAgentThread(event.target.value)}
-              />
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                disabled={newAgentKey.trim().length === 0 || newAgentName.trim().length === 0}
-                onClick={addAgent}
-              >
-                {gt("Add")}
-              </Button>
-            </div>
-          }
         >
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label={gt("Contact key")}
+              className="w-24"
+              placeholder={gt("Key")}
+              value={newAgentKey}
+              onChange={(event) => setNewAgentKey(event.target.value)}
+            />
+            <Input
+              aria-label={gt("Contact display name")}
+              className="w-32"
+              placeholder={gt("Name")}
+              value={newAgentName}
+              onChange={(event) => setNewAgentName(event.target.value)}
+            />
+            <Select
+              value={newAgentTransport}
+              onValueChange={(value) => setNewAgentTransport(value as HqAgentTransport)}
+            >
+              <SelectTrigger size="sm" className="w-28" aria-label={gt("Contact transport")}>
+                <SelectValue>{(value: HqAgentTransport | null) => value ?? "mcp-seat"}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {HQ_AGENT_TRANSPORTS.map((transport) => (
+                  <SelectItem key={transport} value={transport}>
+                    {transport}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Input
+              aria-label={gt("Contact thread id")}
+              className="w-56"
+              placeholder={gt("Auto-provisioned if blank")}
+              value={newAgentThread}
+              onChange={(event) => setNewAgentThread(event.target.value)}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={newAgentKey.trim().length === 0 || newAgentName.trim().length === 0}
+              onClick={addAgent}
+            >
+              {gt("Add")}
+            </Button>
+          </div>
           {newAgentTransport !== "mcp-seat" ? (
             <p className="text-xs text-muted-foreground" data-phase2-hint>
               {gt(
@@ -1003,73 +996,70 @@ export function HqRegistrySettingsPanel() {
         <SettingsRow
           title={gt("New task")}
           description={gt("Title it here, then start it from the room it belongs to.")}
-          control={
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label={gt("Task title")}
-                className="w-44"
-                value={newTaskTitle}
-                placeholder={gt("Task title")}
-                onChange={(event) => setNewTaskTitle(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") addTask();
-                }}
-              />
-              <Select
-                value={newTaskRoomId}
-                onValueChange={(value) => setNewTaskRoomId(String(value))}
-              >
-                <SelectTrigger size="sm" className="w-36" aria-label={gt("Task room")}>
-                  <SelectValue>
-                    {(value: string | null) =>
-                      registry.rooms.find((candidate) => candidate.id === value)?.name ??
-                      m(NO_PARENT)
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {tree.map(({ room, depth }) => (
-                    <SelectItem key={room.id} value={room.id}>
-                      {"· ".repeat(depth) + room.name}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Select
-                value={newTaskAgentKey}
-                onValueChange={(value) => setNewTaskAgentKey(String(value))}
-              >
-                <SelectTrigger size="sm" className="w-36" aria-label={gt("Task contact")}>
-                  <SelectValue>
-                    {(value: string | null) =>
-                      !value
-                        ? m(NO_AGENT)
-                        : (registry.agents.find((agent) => agent.key === value)?.name ??
-                          m(NO_AGENT))
-                    }
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value={ROOM_ONLY}>{m(NO_AGENT)}</SelectItem>
-                  {registry.agents.map((agent) => (
-                    <SelectItem key={agent.key} value={agent.key}>
-                      {agent.name}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-              <Button
-                type="button"
-                size="xs"
-                variant="secondary"
-                disabled={newTaskTitle.trim().length === 0 || newTaskRoomId.length === 0}
-                onClick={addTask}
-              >
-                {gt("Add")}
-              </Button>
-            </div>
-          }
-        />
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label={gt("Task title")}
+              className="w-44"
+              value={newTaskTitle}
+              placeholder={gt("Task title")}
+              onChange={(event) => setNewTaskTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addTask();
+              }}
+            />
+            <Select
+              value={newTaskRoomId}
+              onValueChange={(value) => setNewTaskRoomId(String(value))}
+            >
+              <SelectTrigger size="sm" className="w-36" aria-label={gt("Task room")}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    registry.rooms.find((candidate) => candidate.id === value)?.name ?? m(NO_PARENT)
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {tree.map(({ room, depth }) => (
+                  <SelectItem key={room.id} value={room.id}>
+                    {"· ".repeat(depth) + room.name}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select
+              value={newTaskAgentKey}
+              onValueChange={(value) => setNewTaskAgentKey(String(value))}
+            >
+              <SelectTrigger size="sm" className="w-36" aria-label={gt("Task contact")}>
+                <SelectValue>
+                  {(value: string | null) =>
+                    !value
+                      ? m(NO_AGENT)
+                      : (registry.agents.find((agent) => agent.key === value)?.name ?? m(NO_AGENT))
+                  }
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value={ROOM_ONLY}>{m(NO_AGENT)}</SelectItem>
+                {registry.agents.map((agent) => (
+                  <SelectItem key={agent.key} value={agent.key}>
+                    {agent.name}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Button
+              type="button"
+              size="xs"
+              variant="secondary"
+              disabled={newTaskTitle.trim().length === 0 || newTaskRoomId.length === 0}
+              onClick={addTask}
+            >
+              {gt("Add")}
+            </Button>
+          </div>
+        </SettingsRow>
       </SettingsSection>
       <SettingsSection id="hq-instances" title={gt("Instances")}>
         {registry.contexts.length === 0 ? (

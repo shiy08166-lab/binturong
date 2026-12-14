@@ -535,7 +535,12 @@ export function SettingsRow({
         className,
       )}
     >
-      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_minmax(auto,66%)] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
+      {/*
+       * The control column hugs its content and stops at 66% of the row, so the description
+       * always keeps room to wrap. `fit-content` (not `minmax`) lets small controls leave the
+       * rest to the description.
+       */}
+      <div className="flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_fit-content(66%)] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
@@ -566,7 +571,9 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          /* A control cluster wider than its column wraps instead of spilling over the
+           * description: the cluster's own flex row must be allowed to wrap and shrink. */
+          <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40 *:min-w-0 *:flex-wrap">
             {renderedControl}
           </div>
         ) : null}
