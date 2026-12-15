@@ -13,6 +13,7 @@ import {
   hqRoomOfflineMemberKeys,
   hqRoomRole,
   hqUnreadCount,
+  type HqAgentSetting,
   type HqMessageSetting,
   type HqRegistry,
   type HqRoomRole,
@@ -91,6 +92,56 @@ const findCallerSeat = (registry: HqRegistry, seatThreadId: ThreadId | null) =>
   seatThreadId === null
     ? undefined
     : registry.agents.find((agent) => sameThread(agent.seatThreadId, seatThreadId));
+
+/** Binturong's own seat key: the host moderates a room from the room's session thread. */
+const HQ_HOST_KEY = "host";
+
+/**
+ * Whether the thread is the room's host thread: the room's own session thread, in a room no
+ * contact moderates (the default moderator is the host).
+ */
+const isRoomHostThread = (
+  registry: HqRegistry,
+  room: HqRoomSetting,
+  threadId: ThreadId | null,
+): boolean =>
+  threadId !== null &&
+  room.kind === "group" &&
+  sameThread(room.threadId, threadId) &&
+  hqRoomModeratorKey(registry, room) === HQ_HOST_KEY;
+
+/**
+ * Caller lookup by thread id. A registered seat is itself everywhere. A thread that is not a
+ * seat is the host, and only in the rooms its own thread hosts: pass roomId to scope the lookup
+ * to one room, or undefined for "any room it hosts".
+ */
+const findCaller = (
+  registry: HqRegistry,
+  threadId: ThreadId | null,
+  roomId: string | undefined,
+): HqAgentSetting | undefined => {
+  const seat = findCallerSeat(registry, threadId);
+  if (seat !== undefined) return seat;
+  const hosted = registry.rooms.some(
+    (room) =>
+      (roomId === undefined || room.id === roomId) && isRoomHostThread(registry, room, threadId),
+  );
+  return threadId !== null && hosted
+    ? {
+        key: HQ_HOST_KEY,
+        name: "Host",
+        shortName: "Binturong",
+        seatThreadId: threadId,
+        model: "",
+        color: "",
+      }
+    : undefined;
+};
+
+/** Whether the caller is the host acting from a room's own thread rather than a contact seat. */
+const isHostCaller = (registry: HqRegistry, threadId: ThreadId | null): boolean =>
+  findCallerSeat(registry, threadId) === undefined &&
+  registry.rooms.some((room) => isRoomHostThread(registry, room, threadId));
 
 /** Whether a contact may read a room: any role in a group, the contact of a direct room. */
 const hqRoomCanRead = (room: HqRoomSetting, agentKey: string): boolean =>
@@ -176,8 +227,9 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
       const settings = yield* Settings.ServerSettingsService;
       const registry = yield* readRegistry(settings);
       const seatThreadId = yield* callerSeatThreadId;
-      const caller = findCallerSeat(registry, seatThreadId);
-      // R6: reads are seat-only like the writes — a caller without a seat has no HQ credentials.
+      const caller = findCaller(registry, seatThreadId, roomId);
+      // R6: reads are seat-only like the writes — a caller without a seat or a hosted room has no
+      // HQ credentials.
       if (caller === undefined) {
         return yield* invalidRequest("caller thread is not an HQ seat");
       }
@@ -187,20 +239,19 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           ? HQ_READ_DEFAULT_LIMIT
           : Math.min(Math.floor(limit), HQ_READ_MAX_LIMIT);
       // A seat reads the rooms it is in (R6: nobody reads a wider scope).
+      const canRead = (room: HqRoomSetting): boolean =>
+        hqRoomCanRead(room, caller.key) || isRoomHostThread(registry, room, seatThreadId);
       const only =
         roomId === undefined ? undefined : registry.rooms.find((room) => room.id === roomId);
       if (roomId !== undefined && only === undefined) {
         return yield* invalidRequest(`room ${roomId} is not an HQ room`);
       }
-      if (only !== undefined && !hqRoomCanRead(only, caller.key)) {
+      if (only !== undefined && !canRead(only)) {
         return yield* invalidRequest(
           `${caller.key} is not in ${only.name}; request membership first`,
         );
       }
-      const inScope =
-        only !== undefined
-          ? [only]
-          : registry.rooms.filter((room) => hqRoomCanRead(room, caller.key));
+      const inScope = only !== undefined ? [only] : registry.rooms.filter(canRead);
       const logRows = inScope.map((room) => hqMessagesForRoom(registry.messages, room.id));
       const after = sinceFilter(since);
       const messages = inScope
@@ -304,7 +355,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           Effect.gen(function* () {
             // The turn may have ended, or the thread's modes changed, while this waited for the lock.
             yield* check;
-            const caller = findCallerSeat(registry, seatThreadId);
+            const caller = findCaller(registry, seatThreadId, roomId);
             if (caller === undefined) {
               return yield* invalidRequest("caller thread is not an HQ seat");
             }
@@ -317,7 +368,10 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
                 "your seat's admission is pending; wait for the user to admit it before posting",
               );
             }
-            if (!hqRoomCanPost(room, caller.key)) {
+            if (
+              !hqRoomCanPost(room, caller.key) &&
+              !isRoomHostThread(registry, room, seatThreadId)
+            ) {
               return yield* invalidRequest(
                 `${caller.key} is not a member of ${room.name}; request membership with t3_hq_membership_request`,
               );
@@ -649,6 +703,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           Effect.gen(function* () {
             // The turn may have ended, or the thread's modes changed, while this waited for the lock.
             yield* check;
+            // Membership is a contact's request for itself; the host has no membership to request.
             const caller = findCallerSeat(registry, seatThreadId);
             if (caller === undefined) {
               return {
@@ -781,7 +836,12 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           Effect.gen(function* () {
             // The turn may have ended, or the thread's modes changed, while this waited for the lock.
             yield* check;
-            const caller = findCallerSeat(registry, seatThreadId);
+            // A contact acts on any task it may touch; the host only on tasks of the room it hosts.
+            const caller = findCaller(
+              registry,
+              seatThreadId,
+              registry.tasks.find((candidate) => candidate.id === taskId)?.roomId,
+            );
             if (caller === undefined) {
               return {
                 persist: false,
@@ -1074,7 +1134,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         return yield* persistRegistryChange((registry) =>
           Effect.gen(function* () {
             yield* check;
-            const caller = findCallerSeat(registry, seatThreadId);
+            const caller = findCaller(registry, seatThreadId, roomId);
             if (caller === undefined) {
               return {
                 persist: false,
@@ -1218,7 +1278,12 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         const outcome = yield* persistRegistryChange((registry) =>
           Effect.gen(function* () {
             yield* check;
-            const caller = findCallerSeat(registry, seatThreadId);
+            // A contact acts on any task it may touch; the host only on tasks of the room it hosts.
+            const caller = findCaller(
+              registry,
+              seatThreadId,
+              registry.tasks.find((candidate) => candidate.id === taskId)?.roomId,
+            );
             if (caller === undefined) {
               return {
                 persist: false,
@@ -1317,10 +1382,16 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
               task.agentKey ??
               (room.kind === "group" ? room.memberKeys[0] : undefined) ??
               caller.key;
+            // The host is never a dispatch target: with no contact to run the task, refuse.
             const agent =
               registry.agents.find((candidate) => candidate.key === targetKey) ??
               registry.agents[0] ??
-              caller;
+              (isHostCaller(registry, seatThreadId) ? undefined : caller);
+            if (agent === undefined) {
+              return yield* invalidRequest(
+                `cannot dispatch ${task.title}: ${room.name} has no contact to dispatch to`,
+              );
+            }
             return {
               persist: false,
               registry,
@@ -1438,7 +1509,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
           Effect.gen(function* () {
             // The turn may have ended, or the thread's modes changed, while this waited for the lock.
             yield* check;
-            const caller = findCallerSeat(registry, seatThreadId);
+            const caller = findCaller(registry, seatThreadId, roomId);
             if (caller === undefined) {
               return {
                 persist: false,

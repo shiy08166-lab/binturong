@@ -796,6 +796,210 @@ it.effect("task_create without an HQ seat is refused (AC-18)", () =>
   }),
 );
 
+// A room no contact moderates: the host moderates it from the room's own session thread.
+const HOST_ROOM_THREAD = ThreadId.make("mcp:room-hosted");
+const hostedRegistry = (ownerKey?: string): HqRegistry => ({
+  ...baseRegistry,
+  rooms: [
+    ...baseRegistry.rooms,
+    {
+      id: "g2",
+      kind: "group",
+      name: "Hosted Room",
+      threadId: HOST_ROOM_THREAD,
+      memberKeys: ["dsh", "claude"],
+      ...(ownerKey === undefined ? {} : { ownerKey }),
+    },
+  ],
+  // One row already in the log, so a single-room read never falls back to projecting the thread.
+  messages: [
+    {
+      id: "m-g2-open",
+      roomId: "g2",
+      authorKey: "host",
+      kind: "system",
+      body: "Hosted Room created.",
+      mentions: [],
+      createdAt: 1_000,
+      delivery: "sent",
+      attention: false,
+    },
+  ],
+});
+
+/** The toolkit with its handlers attached: what `yield* HqToolkit` resolves to. */
+type HqToolkitService =
+  typeof HqToolkit extends Effect.Effect<infer S, infer _E, infer _R> ? S : never;
+
+const callHq = <
+  N extends
+    | "t3_hq_read"
+    | "t3_hq_post"
+    | "t3_hq_task_create"
+    | "t3_hq_task_update"
+    | "t3_hq_dispatch",
+>(
+  toolkit: HqToolkitService,
+  name: N,
+  params: Parameters<typeof toolkit.handle<N>>[1],
+) =>
+  toolkit.handle(name, params).pipe(
+    Stream.unwrap,
+    Stream.runCollect,
+    Effect.map((parts) => parts.at(-1)?.result),
+  );
+
+it.effect(
+  "the host thread creates, dispatches and moves tasks as the moderator of its own room",
+  () =>
+    Effect.gen(function* () {
+      const { layer, written, dispatched } = makeLayer(hostedRegistry(), HOST_ROOM_THREAD);
+      yield* Effect.gen(function* () {
+        const toolkit = yield* HqToolkit;
+        expect(
+          yield* callHq(toolkit, "t3_hq_task_create", {
+            environmentId,
+            roomId: "g2",
+            title: "Smoke",
+            agentKey: "claude",
+          }),
+        ).toMatchObject({ accepted: true, agentKey: "host", status: "proposed" });
+        const task = written[0]?.hqRegistry?.tasks?.[0];
+        expect(task).toMatchObject({
+          roomId: "g2",
+          agentKey: "claude",
+          createdBy: "host",
+          dispatchOrigin: "moderator",
+        });
+        if (task === undefined) return yield* Effect.die("the host's task was not written");
+        // The task goes to a contact: the host moderates, it never runs the work itself.
+        expect(
+          yield* callHq(toolkit, "t3_hq_dispatch", { environmentId, taskId: task.id }),
+        ).toMatchObject({
+          accepted: true,
+          agentKey: "host",
+          status: "running",
+        });
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0]?.agent.key).toBe("claude");
+        expect(
+          yield* callHq(toolkit, "t3_hq_task_create", {
+            environmentId,
+            roomId: "g2",
+            title: "Second",
+            agentKey: "dsh",
+          }),
+        ).toMatchObject({ accepted: true, agentKey: "host" });
+        const second = written.at(-1)?.hqRegistry?.tasks?.at(-1);
+        if (second === undefined)
+          return yield* Effect.die("the host's second task was not written");
+        expect(
+          yield* callHq(toolkit, "t3_hq_task_update", {
+            environmentId,
+            taskId: second.id,
+            status: "approved",
+          }),
+        ).toMatchObject({ accepted: true, agentKey: "host", status: "approved" });
+      }).pipe(provideHq(layer));
+    }),
+);
+
+it.effect("the host thread is refused outside the room it hosts", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(hostedRegistry(), HOST_ROOM_THREAD);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      // g1 is moderated by a contact: the thread hosting g2 is a plain caller there.
+      expect(
+        yield* callHq(toolkit, "t3_hq_task_create", {
+          environmentId,
+          roomId: "g1",
+          title: "Elsewhere",
+        }),
+      ).toMatchObject({ accepted: false, reason: "caller thread is not an HQ seat" });
+      expect(yield* callHq(toolkit, "t3_hq_read", { environmentId, roomId: "g1" })).toMatchObject({
+        code: "invalid_request",
+        message: "caller thread is not an HQ seat",
+      });
+      expect(
+        yield* callHq(toolkit, "t3_hq_post", { environmentId, roomId: "g1", body: "elsewhere" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "caller thread is not an HQ seat",
+      });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+  }),
+);
+
+it.effect("the host thread reads and posts in the rooms it hosts", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(hostedRegistry(), HOST_ROOM_THREAD);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      // Without a roomId the host reads every room it hosts, and nothing else.
+      expect(yield* callHq(toolkit, "t3_hq_read", { environmentId })).toMatchObject({
+        callerSeat: { key: "host", isCaller: true },
+        roomState: [{ roomId: "g2", moderatorKey: "host", mutedKeys: [] }],
+      });
+      expect(yield* callHq(toolkit, "t3_hq_read", { environmentId, roomId: "g2" })).toMatchObject({
+        callerSeat: { key: "host", isCaller: true },
+      });
+      expect(
+        yield* callHq(toolkit, "t3_hq_post", {
+          environmentId,
+          roomId: "g2",
+          body: "Assigned to claude.",
+        }),
+      ).toMatchObject({ accepted: true, agentKey: "host", roomId: "g2" });
+    }).pipe(provideHq(layer));
+    expect(written[0]?.hqRegistry?.messages?.at(-1)).toMatchObject({
+      roomId: "g2",
+      authorKey: "host",
+      kind: "text",
+      body: "Assigned to claude.",
+    });
+  }),
+);
+
+it.effect("a room with a contact moderator does not take its own thread for the host", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(hostedRegistry("dsh"), HOST_ROOM_THREAD);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_task_create", {
+          environmentId,
+          roomId: "g2",
+          title: "Still the owner's call",
+        }),
+      ).toMatchObject({ accepted: false, reason: "caller thread is not an HQ seat" });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+  }),
+);
+
+it.effect("the host never becomes a dispatch target when its room has no contact", () =>
+  Effect.gen(function* () {
+    const bare: HqRegistry = {
+      ...hostedRegistry(),
+      agents: [],
+      tasks: [{ id: "tk-nobody", roomId: "g2", title: "nobody", status: "proposed" }],
+    };
+    const { layer, dispatched } = makeLayer(bare, HOST_ROOM_THREAD);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_dispatch", { environmentId, taskId: "tk-nobody" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "cannot dispatch nobody: Hosted Room has no contact to dispatch to",
+      });
+    }).pipe(provideHq(layer));
+    expect(dispatched).toHaveLength(0);
+  }),
+);
+
 it.effect("dispatch refuses a task whose dependency is not done (AC-04)", () =>
   Effect.gen(function* () {
     const blocked: HqRegistry = {
