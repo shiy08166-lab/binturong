@@ -97,8 +97,18 @@ function tool(
   return { displayName, labels, icon, summaryAction };
 }
 
-// Codex registers "t3-code-direct" for T3 tools kept out of Code Mode.
+/**
+ * The name this app registers its own MCP server under in every agent. Agents show it to the
+ * user ("used the binturong integration…"), so it carries the product name.
+ */
+export const OWN_MCP_SERVER_NAME = "binturong";
+/** Codex registers `<name>-direct` for T3 tools kept out of Code Mode. */
+export const OWN_MCP_SERVER_DIRECT_NAME = "binturong-direct";
+
 const T3_MCP_SERVER_ALIASES = new Set([
+  OWN_MCP_SERVER_NAME,
+  OWN_MCP_SERVER_DIRECT_NAME,
+  "binturong_direct",
   "t3-code",
   "t3_code",
   "t3code",
@@ -435,7 +445,7 @@ function parseT3McpToolName(value: string): string | null {
   }
 
   const namespaceMatch =
-    /^(?<server>t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>binturong[-_]direct|binturong|t3[-_]code[-_]direct|t3-code|t3_code|t3code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups) {
@@ -449,7 +459,7 @@ function parseT3McpToolName(value: string): string | null {
   const candidate = prefixed?.groups?.tool ?? label;
   if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
-  if (!/^t3-code-/i.test(label)) return null;
+  if (!/^(?:t3-code-|binturong-)/i.test(label)) return null;
   let longest: string | null = null;
   for (const tool of Object.keys(T3_MCP_TOOLS)) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
