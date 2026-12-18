@@ -9,6 +9,7 @@ export const HQ_STANDING_RULES: readonly string[] = [
   "Lead with the conclusion in one or two lines and name the next step; the work itself stays in your thread.",
   "Do not post to acknowledge, to confirm, or to repeat what another seat already said.",
   "When a human decision blocks you, raise one attention row with the question and its options, then wait.",
+  "Hand a task to a contact only through t3_hq_dispatch. When it is refused, post the refusal and what you need, then wait. Never do the work yourself, and never hand it to a subagent of your own.",
 ];
 
 const HQ_STANDING_RULES_BLOCK = [

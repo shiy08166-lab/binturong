@@ -24,7 +24,8 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -83,6 +84,33 @@ export const onlineSeatKeys = Effect.fn("onlineSeatKeys")(function* (registry: H
 const callerSeatThreadId = Effect.gen(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   return scope.thread === undefined ? null : scope.thread.threadId;
+});
+
+/**
+ * The project a dispatched task lands in. A transport that carries a project wins; otherwise
+ * the room is read through its own threads, because a thread's project is the project the
+ * user opened the room in: the caller's thread first, then the assignee's seat, then the
+ * other seats of the room. A seat whose thread was never launched has no shell and is skipped.
+ */
+const roomProjectId = Effect.fn("HqToolkit.roomProjectId")(function* (
+  registry: HqRegistry,
+  assigneeKey: string,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.projectId !== undefined) return scope.projectId;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const orderedAgents = [
+    ...registry.agents.filter((agent) => agent.key === assigneeKey),
+    ...registry.agents.filter((agent) => agent.key !== assigneeKey),
+  ];
+  const candidates = [scope.thread?.threadId, ...orderedAgents.map((agent) => agent.seatThreadId)];
+  for (const candidate of candidates) {
+    if (candidate === undefined) continue;
+    const threadId = ThreadId.make(String(candidate));
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    if (shell !== null) return shell.projectId;
+  }
+  return undefined;
 });
 
 const sameThread = (left: ThreadId, right: ThreadId): boolean => String(left) === String(right);
@@ -1089,8 +1117,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
             newAgent,
             caller: reassigner,
           } = outcome.reassign;
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const projectId = scope.projectId;
+          const projectId = yield* roomProjectId(reassignedRegistry, newAgent.key);
           if (projectId === undefined) {
             return yield* invalidRequest(
               "cannot reassign: no project is resolved for this HQ room",
@@ -1407,8 +1434,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         if (!("spawn" in outcome)) {
           return outcome;
         }
-        const scope = yield* McpInvocationContext.McpInvocationContext;
-        const projectId = scope.projectId;
+        const projectId = yield* roomProjectId(outcome.spawn.registry, outcome.spawn.agent.key);
         if (projectId === undefined) {
           return yield* invalidRequest("cannot dispatch: no project is resolved for this HQ room");
         }

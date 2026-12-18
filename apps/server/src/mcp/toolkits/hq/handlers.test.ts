@@ -99,11 +99,21 @@ const makeLayer = (
   registry: HqRegistry,
   callerThread: ThreadId,
   memory: ClaudeMemClientShape = bridgeOff,
+  options: {
+    /** null: the transport carries no project, which is what every production session looks like. */
+    readonly transportProject?: ProjectId | null;
+    /** Overrides the shell a seat thread resolves to; null models a seat that was never launched. */
+    readonly seatShell?: (threadId: ThreadId) => ReturnType<typeof liveThreadShell> | null;
+  } = {},
 ) => {
   const written: Array<ServerSettingsPatch> = [];
   let current: HqRegistry = registry;
   const dispatched: Array<HqDispatchInput> = [];
   const cancellations: Array<HqCancelInput> = [];
+  const transportProject =
+    options.transportProject === undefined
+      ? ProjectId.make("project:hq")
+      : options.transportProject;
   // A HqDispatchService stub: records each dispatch/cancel and simulates the NC1
   // approve→running transition and the cancellation record. Child ids are assignee-scoped
   // (server:hq-dispatch:<task>:<agent>) to match the real derivation. Never spawns a real thread.
@@ -156,7 +166,7 @@ const makeLayer = (
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId,
         requestNamespace: "provider:hq",
-        projectId: ProjectId.make("project:hq"),
+        ...(transportProject === null ? {} : { projectId: transportProject }),
         thread: {
           threadId: callerThread,
           providerSessionId: "provider:hq",
@@ -167,7 +177,10 @@ const makeLayer = (
         issuedAt: 0,
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: () => Effect.succeed(liveThreadShell(callerThread)),
+        getThreadShell: (threadId: ThreadId) =>
+          Effect.succeed(
+            options.seatShell ? options.seatShell(threadId) : liveThreadShell(callerThread),
+          ),
       }),
       Layer.mock(Settings.ServerSettingsService)({
         getSettings: Effect.sync(() => ({ hqRegistry: current }) as unknown as ServerSettings),
@@ -1136,6 +1149,78 @@ it.effect("a proposed task dispatches into running (NC1)", () =>
     expect(dispatched).toHaveLength(1);
     const stored = (written[0] as { hqRegistry: HqRegistry }).hqRegistry;
     expect(stored.tasks[0]).toMatchObject({ id: "tk-1", status: "running" });
+  }),
+);
+
+it.effect(
+  "dispatch takes the room's project from a seat thread when the transport carries none",
+  () =>
+    Effect.gen(function* () {
+      // Every production session is minted with only a thread id (McpSessionRegistry.issue never
+      // sets a project), so the project must come from the caller's own thread.
+      const { layer, dispatched } = makeLayer(
+        taskFixture({ agentKey: "claude", status: "proposed" }),
+        DSH_SEAT,
+        bridgeOff,
+        { transportProject: null },
+      );
+      yield* Effect.gen(function* () {
+        const toolkit = yield* HqToolkit;
+        expect(
+          yield* callHq(toolkit, "t3_hq_dispatch", { environmentId, taskId: "tk-1" }),
+        ).toMatchObject({
+          accepted: true,
+          taskId: "tk-1",
+          status: "running",
+          providerRef: "server:hq-dispatch:tk-1:claude",
+        });
+      }).pipe(provideHq(layer));
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]?.projectId).toBe(ProjectId.make("project:mcp-test"));
+    }),
+);
+
+it.effect("a linked caller's own project wins over the seat thread's", () =>
+  Effect.gen(function* () {
+    const linked = ProjectId.make("project:linked");
+    const { layer, dispatched } = makeLayer(
+      taskFixture({ agentKey: "claude", status: "proposed" }),
+      DSH_SEAT,
+      bridgeOff,
+      { transportProject: linked },
+    );
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_dispatch", { environmentId, taskId: "tk-1" }),
+      ).toMatchObject({
+        accepted: true,
+        taskId: "tk-1",
+        status: "running",
+      });
+    }).pipe(provideHq(layer));
+    expect(dispatched[0]?.projectId).toBe(linked);
+  }),
+);
+
+it.effect("a caller whose thread has no shell is refused before anything is dispatched", () =>
+  Effect.gen(function* () {
+    // A thread's shell always names its project, so a caller that resolves to a seat resolves
+    // to a project too; the only caller left without one is one that is not a seat at all.
+    const { layer, written, dispatched } = makeLayer(
+      taskFixture({ agentKey: "claude", status: "proposed" }),
+      DSH_SEAT,
+      bridgeOff,
+      { transportProject: null, seatShell: () => null },
+    );
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_dispatch", { environmentId, taskId: "tk-1" }),
+      ).toMatchObject({ code: "thread_not_found" });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+    expect(dispatched).toHaveLength(0);
   }),
 );
 

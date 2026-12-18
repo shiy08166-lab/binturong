@@ -431,7 +431,7 @@ const HqTaskCreateTool = Tool.make("t3_hq_task_create", {
 const HqDispatchTool = Tool.make("t3_hq_dispatch", {
   ...shared,
   description:
-    "As the room's moderator, dispatch one approved or proposed HQ task: it auto-approves (NC1) and enters running with a dispatch record, never behind an explicit approval gate. Refuses a task whose dependsOn are not all done (AC-04) and refuses to dispatch a task assigned to a muted contact (AC-20). Moderator-only: a non-moderator seat is refused. Only works from a live seat thread whose seat thread id is registered in HQ, or from a room's own session thread when the host is that room's moderator (there it acts as the moderator, in that room only). Live full-access or default caller thread only.",
+    "As the room's moderator, dispatch one approved or proposed HQ task: it auto-approves (NC1) and enters running with a dispatch record, never behind an explicit approval gate. Refuses a task whose dependsOn are not all done (AC-04) and refuses to dispatch a task assigned to a muted contact (AC-20). Moderator-only: a non-moderator seat is refused. Only works from a live seat thread whose seat thread id is registered in HQ, or from a room's own session thread when the host is that room's moderator (there it acts as the moderator, in that room only). Live full-access or default caller thread only. Dispatch is the only way work reaches a contact: when it is refused, post the refusal in the room and wait; never do the task yourself or hand it to a subagent of your own.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     taskId: Schema.String.annotate({ description: "The HQ task to dispatch." }),
