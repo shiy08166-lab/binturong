@@ -2545,7 +2545,7 @@ describe("CursorAdapterV2", () => {
     };
 
     assert.deepEqual(cursorMcpServers(mcpSession), {
-      "t3-code": {
+      binturong: {
         type: "http",
         url: "http://127.0.0.1:43123/mcp",
         headers: {
