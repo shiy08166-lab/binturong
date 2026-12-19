@@ -61,7 +61,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "binturong" });
       expect(connected).toEqual({ connectionId: "connection-1" });
       const initialize = yield* bridge
         .message({ connectionId: connected.connectionId, method: "initialize" })
@@ -243,7 +243,7 @@ describe("AcpMcpOverAcpBridge", () => {
         yield* bridge.message({ connectionId: "missing", method: "tools/list" }).pipe(Effect.flip),
       ).toMatchObject({ _tag: "AcpMcpOverAcpError" });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "binturong" });
       const failure = yield* bridge
         .message({
           connectionId: connected.connectionId,

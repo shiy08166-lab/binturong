@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import type * as AcpSchema from "effect-acp/compat";
 
 import { responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
+import { OWN_MCP_SERVER_NAME } from "@t3tools/shared/t3McpToolPresentation";
 
 const MAX_CONNECTIONS = 16;
 const MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
@@ -227,7 +228,9 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
 
   return {
     connect: Effect.fn("mcpOverAcpBridge.connect")(function* (request) {
-      if (request.serverId !== "t3-code") {
+      // The server was renamed from "t3-code" to "binturong"; sessions pinned to the
+      // legacy spelling (older transcripts, third-party configs) must keep connecting.
+      if (request.serverId !== OWN_MCP_SERVER_NAME && request.serverId !== "t3-code") {
         return yield* new AcpMcpOverAcpError({
           message: `Unknown ACP MCP server "${request.serverId}".`,
         });

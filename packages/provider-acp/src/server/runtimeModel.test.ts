@@ -1414,6 +1414,61 @@ describe("extractMcpToolCallIdentity", () => {
     }
   });
 
+  it("recognizes binturong-spelled server names after the rename", () => {
+    for (const title of [
+      "binturong___delegate_task",
+      "binturong-delegate_task",
+      'mcp__binturong__delegate_task: {"mode":"async"}',
+      "delegate_task_binturong",
+      "binturong/delegate_task",
+      "Run mcp_binturong_delegate_task",
+      "Run mcp_binturong_delegate_task?",
+    ]) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "binturong-convention-1",
+        kind: "other",
+        title,
+        status: "pending",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
+        server: "t3-code",
+        tool: "delegate_task",
+      });
+    }
+
+    const hermes = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "binturong-hermes-1",
+      kind: "other",
+      title: "mcp__editor_binturong_f6129534__html_render",
+      status: "pending",
+      rawInput: { title: "Chart", html: "<p>hi</p>", height: 320 },
+    });
+    expect(extractMcpToolCallIdentity(hermes)).toEqual({
+      server: "t3-code",
+      tool: "html_render",
+    });
+
+    // A binturong serverId must not be misread as a foreign MCP server.
+    const qwenMeta = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "binturong-meta-1",
+      kind: "other",
+      title: "unrelated display title",
+      status: "pending",
+      _meta: {
+        toolName: "mcp::binturong::t3_thread_send",
+        serverId: "binturong",
+        provenance: "mcp",
+      },
+    });
+    expect(extractMcpToolCallIdentity(qwenMeta)).toEqual({
+      server: "t3-code",
+      tool: "t3_thread_send",
+    });
+  });
+
   it("recovers T3 identity from Hermes editor-renamed MCP tool titles", () => {
     const identityFor = (title: string) =>
       extractMcpToolCallIdentity(
