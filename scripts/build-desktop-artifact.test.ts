@@ -42,6 +42,7 @@ import {
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
+  resolveResourceMonitorRustTargets,
   resolveMergedStageDependencies,
   resolveBuildOptions,
   stageWslRuntimeArchive,
@@ -759,6 +760,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isFalse(excludes("arm64", file), file);
       assert.isFalse(excludes("universal", file), file);
     }
+  });
+
+  it("resolves Rust targets for Mac single- and universal-architecture builds", () => {
+    assert.deepStrictEqual(resolveResourceMonitorRustTargets("mac", "arm64"), [
+      "aarch64-apple-darwin",
+    ]);
+    assert.deepStrictEqual(resolveResourceMonitorRustTargets("mac", "x64"), [
+      "x86_64-apple-darwin",
+    ]);
+    assert.deepStrictEqual(resolveResourceMonitorRustTargets("mac", "universal"), [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+    ]);
   });
 
   it.effect("unpacks target Windows natives while excluding the other architecture", () =>
