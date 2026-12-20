@@ -26,7 +26,7 @@ describe("HqStandingRules", () => {
       true,
     );
     expect(prompt).toContain(
-      "raise one attention row with the question and its options, then wait.",
+      "ask one question card with the choices you need (t3_hq_ask), then wait.",
     );
   });
 });

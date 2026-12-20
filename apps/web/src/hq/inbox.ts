@@ -11,7 +11,14 @@ import { unreadAttention } from "./chat";
 import type { HqRegistryView } from "./registry";
 
 /** Why something waits for the user. */
-export type HqInboxKind = "mention" | "attention" | "approval" | "failed" | "join" | "review";
+export type HqInboxKind =
+  | "mention"
+  | "attention"
+  | "approval"
+  | "failed"
+  | "join"
+  | "review"
+  | "question";
 
 /** Attention row prefixes the cross-review pipeline (t31) raises; each names the task it is about. */
 const REVIEW_ROW_PREFIXES = [
@@ -72,7 +79,10 @@ export function hqWaitedLabel(createdAt: number, now = Date.now()): string {
  * Everything that waits for the user, across rooms, newest first. Nothing here is
  * stored: the inbox is a view of the registry, so it cannot drift from the rooms.
  */
-export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
+export function hqInboxItems(
+  registry: HqRegistryView,
+  now: number = Date.now(),
+): readonly HqInboxItem[] {
   const items: HqInboxItem[] = [];
   const lastActivity = new Map<string, number>();
   const snippet = (body: string): string =>
@@ -126,6 +136,19 @@ export function hqInboxItems(registry: HqRegistryView): readonly HqInboxItem[] {
         kind: "attention",
         roomId: room.id,
         title: snippet(row.body),
+        createdAt: row.createdAt,
+      });
+    }
+    // A question card waits for its pick until the user answers it or the deadline closes it.
+    for (const row of rows) {
+      const question = row.question;
+      if (question === undefined || now >= question.deadline) continue;
+      if (rows.some((candidate) => candidate.questionAnswer?.questionId === row.id)) continue;
+      items.push({
+        id: `question:${row.id}`,
+        kind: "question",
+        roomId: room.id,
+        title: `${authorLabel(row.authorKey)}: ${snippet(row.body)}`,
         createdAt: row.createdAt,
       });
     }

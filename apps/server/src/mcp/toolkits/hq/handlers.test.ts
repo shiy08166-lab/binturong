@@ -848,6 +848,7 @@ const callHq = <
   N extends
     | "t3_hq_read"
     | "t3_hq_post"
+    | "t3_hq_ask"
     | "t3_hq_task_create"
     | "t3_hq_task_update"
     | "t3_hq_dispatch",
@@ -2398,5 +2399,190 @@ it.effect("t3_hq_read copy describes real presence, not a missing signal", () =>
     expect(description).toContain("offlineMembers");
     expect(description).toContain("detached");
     expect(description).not.toContain("no presence signal");
+  }),
+);
+
+it.effect("t3_hq_ask posts a question card whose options are validated and replayable", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "Which branch should the fix land on?",
+          options: ["main", "release"],
+          deadlineMinutes: 60,
+          clientRef: "ask-1",
+        }),
+      ).toMatchObject({
+        accepted: true,
+        agentKey: "dsh",
+        roomId: "g1",
+        kind: "question",
+      });
+      const row = written[0]?.hqRegistry?.messages?.at(-1);
+      expect(row).toMatchObject({
+        roomId: "g1",
+        authorKey: "dsh",
+        authorThreadId: DSH_SEAT,
+        kind: "question",
+        body: "Which branch should the fix land on?",
+        question: {
+          options: [
+            { id: "option-1", label: "main" },
+            { id: "option-2", label: "release" },
+          ],
+          multiSelect: false,
+        },
+        delivery: "sent",
+      });
+      // The deadline is 60 minutes after the row was posted, on the handler's clock.
+      expect(row?.question?.deadline).toBe((row?.createdAt ?? 0) + 60 * 60_000);
+      // The same clientRef replays without writing a second card.
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "Which branch should the fix land on?",
+          options: ["main", "release"],
+          deadlineMinutes: 60,
+          clientRef: "ask-1",
+        }),
+      ).toMatchObject({ accepted: true, duplicate: true });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(1);
+  }),
+);
+
+it.effect("t3_hq_ask refuses options that cannot be told apart and deadlines past the cap", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      const ask = (params: {
+        readonly body?: string;
+        readonly options?: readonly string[];
+        readonly deadlineMinutes?: number;
+      }) =>
+        callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "Pick",
+          options: ["a", "b"],
+          ...params,
+        });
+      expect(yield* ask({ options: ["only one"] })).toMatchObject({
+        code: "invalid_request",
+        message: "options must list between 2 and 8 choices",
+      });
+      expect(yield* ask({ options: ["same", "same"] })).toMatchObject({
+        code: "invalid_request",
+        message: "options must be distinct labels",
+      });
+      expect(yield* ask({ options: ["a", "   "] })).toMatchObject({
+        code: "invalid_request",
+        message: "every option must be a non-empty label",
+      });
+      expect(yield* ask({ deadlineMinutes: 20_000 })).toMatchObject({
+        code: "invalid_request",
+        message: "deadlineMinutes must be between 1 and 10080",
+      });
+      expect(yield* ask({ body: "   " })).toMatchObject({
+        code: "invalid_request",
+        message: "the question body is required",
+      });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+  }),
+);
+
+it.effect("a seat outside the room cannot ask its members anything", () =>
+  Effect.gen(function* () {
+    // claude observes g1 but is not a member: a question card is a post like any other.
+    const { layer, written } = makeLayer(baseRegistry, CLAUDE_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "Are you there?",
+          options: ["yes", "no"],
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message:
+          "claude is not a member of Group One; request membership with t3_hq_membership_request",
+      });
+    }).pipe(provideHq(layer));
+    expect(written).toHaveLength(0);
+  }),
+);
+
+it.effect("the host thread asks its room's members through the same card", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(hostedRegistry(), HOST_ROOM_THREAD);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g2",
+          body: "Approve the release?",
+          options: ["Yes", "No"],
+          multiSelect: true,
+        }),
+      ).toMatchObject({ accepted: true, agentKey: "host", roomId: "g2", kind: "question" });
+    }).pipe(provideHq(layer));
+    expect(written[0]?.hqRegistry?.messages?.at(-1)).toMatchObject({
+      authorKey: "host",
+      kind: "question",
+      question: { multiSelect: true },
+    });
+  }),
+);
+
+it.effect("question cards count toward the flood limit and a muted seat cannot ask", () =>
+  Effect.gen(function* () {
+    const { layer, written } = makeLayer(baseRegistry, DSH_SEAT);
+    yield* Effect.gen(function* () {
+      const toolkit = yield* HqToolkit;
+      for (let index = 0; index < 6; index += 1) {
+        expect(
+          yield* callHq(toolkit, "t3_hq_post", {
+            environmentId,
+            roomId: "g1",
+            body: `post ${index + 1}`,
+          }),
+        ).toMatchObject({ accepted: true });
+      }
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "One card too many?",
+          options: ["yes", "no"],
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message:
+          "DeepSeek Harness posted more than 6 messages in 60 seconds; the moderator muted it in Group One for 10 minutes",
+      });
+      expect(
+        yield* callHq(toolkit, "t3_hq_ask", {
+          environmentId,
+          roomId: "g1",
+          body: "Still asking?",
+          options: ["yes", "no"],
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "DeepSeek Harness is muted in Group One for up to 10 minutes",
+      });
+    }).pipe(provideHq(layer));
+    // Six posts plus the moderation record; neither refused card was written.
+    expect(written.at(-1)?.hqRegistry?.messages).toHaveLength(7);
   }),
 );

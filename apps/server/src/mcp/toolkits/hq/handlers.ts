@@ -59,6 +59,16 @@ import {
 /** Posts one contact may write in a room within the flood window before the moderator mutes it. */
 const HQ_FLOOD_ROWS_PER_WINDOW = 6;
 const HQ_FLOOD_WINDOW_MS = 60_000;
+/** Question cards are posts too: their flood count shares the post window. */
+const HQ_FLOOD_KINDS: ReadonlySet<HqMessageSetting["kind"]> = new Set([
+  "text",
+  "mention",
+  "question",
+]);
+const HQ_QUESTION_MIN_OPTIONS = 2;
+const HQ_QUESTION_MAX_OPTIONS = 8;
+const HQ_QUESTION_DEFAULT_DEADLINE_MINUTES = 120;
+const HQ_QUESTION_MAX_DEADLINE_MINUTES = 10_080;
 const HQ_READ_DEFAULT_LIMIT = 100;
 const HQ_READ_MAX_LIMIT = 500;
 
@@ -523,7 +533,7 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
             const recent = log.filter(
               (row) =>
                 row.authorKey === caller.key &&
-                (row.kind === "text" || row.kind === "mention") &&
+                HQ_FLOOD_KINDS.has(row.kind) &&
                 row.createdAt > now - HQ_FLOOD_WINDOW_MS &&
                 row.createdAt <= now,
             ).length;
@@ -614,6 +624,192 @@ export const layer = McpToolAccess.toLayer(HqToolkit, {
         );
       }),
     // A seat may run on a linked machine (HqAgentSetting.environmentId) and still speak here.
+    { linkedCallers: "allowed" },
+  ),
+  t3_hq_ask: McpToolAccess.writesEnvironment(
+    ({ roomId, body, options, multiSelect, deadlineMinutes, clientRef }, check) =>
+      Effect.gen(function* () {
+        const seatThreadId = yield* callerSeatThreadId;
+        if (seatThreadId === null) {
+          return yield* invalidRequest("caller thread is not an HQ seat");
+        }
+        const random = yield* SecureRandom.SecureRandom;
+        return yield* persistRegistryChange((registry) =>
+          Effect.gen(function* () {
+            // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+            yield* check;
+            const caller = findCaller(registry, seatThreadId, roomId);
+            if (caller === undefined) {
+              return yield* invalidRequest("caller thread is not an HQ seat");
+            }
+            const room = registry.rooms.find((candidate) => candidate.id === roomId);
+            if (room === undefined) {
+              return yield* invalidRequest(`room ${roomId} is not an HQ room`);
+            }
+            if (caller.admission === "pending") {
+              return yield* invalidRequest(
+                "your seat's admission is pending; wait for the user to admit it before asking",
+              );
+            }
+            if (
+              !hqRoomCanPost(room, caller.key) &&
+              !isRoomHostThread(registry, room, seatThreadId)
+            ) {
+              return yield* invalidRequest(
+                `${caller.key} is not a member of ${room.name}; request membership with t3_hq_membership_request`,
+              );
+            }
+            const now = yield* Clock.currentTimeMillis;
+            if (hqRoomMutedAgentKeys(registry.messages, room.id, now).has(caller.key)) {
+              return yield* invalidRequest(
+                `${caller.name} is muted in ${room.name} for up to 10 minutes`,
+              );
+            }
+            const question = body.trim();
+            if (question.length === 0) {
+              return yield* invalidRequest("the question body is required");
+            }
+            const labels = options.map((option) => option.trim());
+            if (
+              labels.length < HQ_QUESTION_MIN_OPTIONS ||
+              labels.length > HQ_QUESTION_MAX_OPTIONS
+            ) {
+              return yield* invalidRequest(
+                `options must list between ${HQ_QUESTION_MIN_OPTIONS} and ${HQ_QUESTION_MAX_OPTIONS} choices`,
+              );
+            }
+            if (labels.some((label) => label.length === 0)) {
+              return yield* invalidRequest("every option must be a non-empty label");
+            }
+            if (new Set(labels).size !== labels.length) {
+              return yield* invalidRequest("options must be distinct labels");
+            }
+            const minutes = deadlineMinutes ?? HQ_QUESTION_DEFAULT_DEADLINE_MINUTES;
+            if (
+              !Number.isFinite(minutes) ||
+              minutes <= 0 ||
+              minutes > HQ_QUESTION_MAX_DEADLINE_MINUTES
+            ) {
+              return yield* invalidRequest(
+                `deadlineMinutes must be between 1 and ${HQ_QUESTION_MAX_DEADLINE_MINUTES}`,
+              );
+            }
+            const deadline = now + Math.round(minutes * 60_000);
+            const log = hqMessagesForRoom(registry.messages, room.id);
+            // Idempotent re-ask: the same clientRef resolves to the same row id.
+            const id =
+              clientRef === undefined
+                ? `msg-${yield* random.uuidV4()}`
+                : `msg-${room.id}-${caller.key}-${clientRef}`;
+            if (log.some((row) => row.id === id)) {
+              return {
+                persist: false,
+                registry,
+                roomId: "",
+                rows: [],
+                finish: () =>
+                  Effect.succeed({
+                    accepted: true,
+                    agentKey: caller.key,
+                    roomId: room.id,
+                    messageId: id,
+                    duplicate: true,
+                  } as const),
+              };
+            }
+            const recent = log.filter(
+              (row) =>
+                row.authorKey === caller.key &&
+                HQ_FLOOD_KINDS.has(row.kind) &&
+                row.createdAt > now - HQ_FLOOD_WINDOW_MS &&
+                row.createdAt <= now,
+            ).length;
+            if (recent >= HQ_FLOOD_ROWS_PER_WINDOW) {
+              // Flood: the moderator mutes the seat in the log instead of recording the question.
+              const mutedRegistry = appendModeratorRecord(
+                registry,
+                room,
+                hqRoomModeratorKey(registry, room),
+                {
+                  id: `mute-${yield* random.uuidV4()}`,
+                  roomId: room.id,
+                  kind: "system",
+                  body: `Muted ${caller.name} in ${room.name} for 10 minutes: more than ${HQ_FLOOD_ROWS_PER_WINDOW} posts in ${HQ_FLOOD_WINDOW_MS / 1000} seconds.`,
+                  mentions: [],
+                  createdAt: now,
+                  delivery: "sent",
+                  attention: false,
+                  action: "mute",
+                  targetKey: caller.key,
+                },
+              );
+              return {
+                persist: true,
+                registry: mutedRegistry,
+                roomId: room.id,
+                rows: [],
+                finish: (muted) =>
+                  muted.messages?.some(
+                    (row) =>
+                      row.action === "mute" &&
+                      row.targetKey === caller.key &&
+                      row.createdAt === now,
+                  )
+                    ? invalidRequest(
+                        `${caller.name} posted more than ${HQ_FLOOD_ROWS_PER_WINDOW} messages in ${HQ_FLOOD_WINDOW_MS / 1000} seconds; the moderator muted it in ${room.name} for 10 minutes`,
+                      )
+                    : invalidRequest(
+                        `${caller.name} is posting too fast in ${room.name}; slow down before asking again`,
+                      ),
+              };
+            }
+            const row: HqMessageSetting = {
+              id,
+              roomId: room.id,
+              authorKey: caller.key,
+              authorThreadId: String(seatThreadId),
+              kind: "question",
+              body: question,
+              mentions: [],
+              createdAt: now,
+              delivery: "sent",
+              attention: false,
+              question: {
+                options: labels.map((label, index) => ({ id: `option-${index + 1}`, label })),
+                multiSelect: multiSelect ?? false,
+                deadline,
+              },
+            };
+            return {
+              persist: true,
+              registry,
+              roomId: room.id,
+              rows: [row],
+              finish: (updated) =>
+                Effect.succeed(
+                  updated.messages?.some((stored) => stored.id === id)
+                    ? ({
+                        accepted: true,
+                        agentKey: caller.key,
+                        roomId: room.id,
+                        messageId: id,
+                        kind: "question",
+                        createdAt: now,
+                        deadline,
+                        duplicate: false,
+                      } as const)
+                    : ({
+                        accepted: false,
+                        agentKey: caller.key,
+                        roomId: room.id,
+                        reason: "question was not recorded",
+                      } as const),
+                ),
+            };
+          }),
+        );
+      }),
+    // A seat may run on a linked machine (HqAgentSetting.environmentId) and still ask here.
     { linkedCallers: "allowed" },
   ),
   t3_hq_threads: McpToolAccess.reads(({ limit }) =>

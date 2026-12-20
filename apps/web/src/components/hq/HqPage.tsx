@@ -28,6 +28,11 @@ import {
 } from "../../hq/chat";
 import { isElectron } from "../../env";
 import {
+  buildQuestionAnswerRow,
+  hqQuestionAnswerTarget,
+  hqQuestionAnswerText,
+} from "../../hq/question";
+import {
   hqDirectAgent,
   hqRegistryCreateGroup,
   hqRegistryOpenDirectRoom,
@@ -355,6 +360,76 @@ function HqRoomSessionPane({
     return dispatchText(row.body, row.id);
   };
 
+  // Answers already filed for the cards in this room, keyed by the question row id.
+  const questionAnswers = new Map<string, HqMessageSetting>();
+  for (const row of rows) {
+    const answered = row.questionAnswer;
+    if (answered !== undefined && !questionAnswers.has(answered.questionId)) {
+      questionAnswers.set(answered.questionId, row);
+    }
+  }
+
+  // A card's pick becomes a user row in the room log (the card then shows it as answered) and
+  // an answer text dispatched to the thread that asked: the room's own thread for the host,
+  // the asking seat's thread otherwise, queued after it instead of dropped when it is mid-run.
+  const answerQuestion = (questionRow: HqMessageSetting, optionIds: readonly string[]) => {
+    if (!environmentId || sending) return;
+    const question = questionRow.question;
+    if (question === undefined || optionIds.length === 0) return;
+    const target = hqQuestionAnswerTarget({
+      questionRow,
+      room,
+      agents: registry.agents,
+      environmentId,
+      roomNeedsLaunch: needsLaunch,
+    });
+    if (target === undefined) {
+      setSendError(m(HQ_LAUNCH_UNCONFIGURED));
+      return;
+    }
+    const answerRow = buildQuestionAnswerRow({
+      roomId: room.id,
+      question: questionRow,
+      optionIds,
+      now: Date.now(),
+    });
+    const text = hqQuestionAnswerText(questionRow, optionIds);
+    if (target.threadId === room.threadId && target.environmentId === environmentId) {
+      onIntent({ type: "postUserMessage", message: answerRow });
+      setSendError(null);
+      return dispatchText(text, answerRow.id);
+    }
+    setSending(true);
+    setSendError(null);
+    onIntent({ type: "postUserMessage", message: answerRow });
+    return Promise.resolve()
+      .then(() =>
+        dispatch({
+          environmentId: target.environmentId,
+          input: {
+            type: "message.dispatch",
+            threadId: target.threadId,
+            commandId: CommandId.make(randomUUID()),
+            messageId: MessageId.make(randomUUID()),
+            text,
+            attachments: [],
+            dispatchMode: target.dispatchMode,
+            createdBy: "user",
+            creationSource: "web",
+          },
+        }),
+      )
+      .then((result) => {
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        onIntent({ type: "setMessageDelivery", messageId: answerRow.id, delivery: "sent" });
+      })
+      .catch((error: unknown) => {
+        onIntent({ type: "setMessageDelivery", messageId: answerRow.id, delivery: "failed" });
+        setSendError(error instanceof Error ? error.message : String(error));
+      })
+      .finally(() => setSending(false));
+  };
+
   const tasks = hqTasksForRoom(registry.tasks, room.id);
   const offlineHint = offlineDeliveryHint(room, onlineKeys);
   // Reassign picks among the room's contacts; "add" offers contacts not in the room yet,
@@ -402,6 +477,8 @@ function HqRoomSessionPane({
       onMarkAttentionRead={(row) => onMarkRead(room.id, row.id)}
       onRetract={(row) => onIntent({ type: "retractAction", recordId: row.id, at: Date.now() })}
       onResend={resend}
+      questionAnswers={questionAnswers}
+      onAnswerQuestion={answerQuestion}
       onOpenTask={onOpenTask}
       draft={draft}
       onDraftChange={onDraftChange}

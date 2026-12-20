@@ -77,7 +77,7 @@ const HqMessageView = Schema.Struct({
   authorName: Schema.String,
   authorThreadId: Schema.optionalKey(Schema.String),
   // Step 2 preview sync with the widened HqMessageKind contract (formal HqMessageView change in Step 9).
-  kind: Schema.Literals(["text", "system", "task", "mention", "activity", "result"]),
+  kind: Schema.Literals(["text", "system", "task", "mention", "activity", "result", "question"]),
   body: Schema.String,
   replyToId: Schema.optionalKey(Schema.String),
   mentions: Schema.Array(Schema.String),
@@ -191,6 +191,46 @@ const HqPostTool = Tool.make("t3_hq_post", {
     duplicate: Schema.optionalKey(Schema.Boolean),
     action: Schema.optionalKey(Schema.Literals(["mute", "retract"])),
     targetKey: Schema.optionalKey(Schema.String),
+    reason: Schema.optionalKey(Schema.String),
+  }),
+}).annotate(Tool.Destructive, true);
+
+const HqAskTool = Tool.make("t3_hq_ask", {
+  ...shared,
+  description:
+    "As an HQ seat (or the room's moderator), ask the user a structured question in an HQ room. The question becomes a card in the room log: 2 to 8 choices plus a deadline. When the user clicks a choice, the answer is posted back into the room as a reply to the card and dispatched to your thread as the answer text; the card then closes. Ask when a human decision blocks the work instead of guessing, and keep the question body short. Choices are mutually exclusive unless multiSelect is true. The same membership and mute rules as t3_hq_post apply (a muted seat cannot ask; more than 6 posts and questions in 60 seconds mutes the seat for 10 minutes). Pass the same clientRef to retry safely: the second call returns the first card instead of writing another. Only works from a live seat thread whose seat thread id is registered in HQ, or from a room's own session thread when the host is that room's moderator (there it acts as the moderator, in that room only). Live full-access or default caller thread only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    roomId: Schema.String.annotate({ description: "The HQ room to ask in." }),
+    body: Schema.String.annotate({ description: "The question shown on the card." }),
+    options: Schema.Array(Schema.String).annotate({
+      description: "The choices shown on the card, 2 to 8 short non-empty labels.",
+    }),
+    multiSelect: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Allow picking more than one choice; default false.",
+      }),
+    ),
+    deadlineMinutes: Schema.optionalKey(
+      Schema.Number.annotate({
+        description: "Minutes until the card closes; default 120, between 1 and 10080 (7 days).",
+      }),
+    ),
+    clientRef: Schema.optionalKey(
+      Schema.String.annotate({
+        description: "Idempotency key: re-asking with the same ref returns the first card.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    accepted: Schema.Boolean,
+    agentKey: Schema.optionalKey(Schema.String),
+    roomId: Schema.optionalKey(Schema.String),
+    messageId: Schema.optionalKey(Schema.String),
+    kind: Schema.optionalKey(Schema.Literal("question")),
+    createdAt: Schema.optionalKey(Schema.Number),
+    deadline: Schema.optionalKey(Schema.Number),
+    duplicate: Schema.optionalKey(Schema.Boolean),
     reason: Schema.optionalKey(Schema.String),
   }),
 }).annotate(Tool.Destructive, true);
@@ -506,6 +546,7 @@ const HqScoopTool = Tool.make("t3_hq_scoop", {
 export const HqToolkit = Toolkit.make(
   HqReadTool,
   HqPostTool,
+  HqAskTool,
   HqMembershipRequestTool,
   HqTaskUpdateTool,
   HqTaskCreateTool,

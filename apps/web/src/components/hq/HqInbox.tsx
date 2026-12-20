@@ -15,6 +15,7 @@ const KIND_LABELS: Record<HqInboxKind, string> = {
   failed: msg("Failed"),
   join: msg("Join request"),
   review: msg("Cross-review"),
+  question: msg("Question"),
 };
 
 const WAITED_TICK_MS = 60_000;

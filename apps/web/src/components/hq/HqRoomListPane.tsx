@@ -57,7 +57,7 @@ export function HqRoomListPane(props: {
 
   const tree = hqRoomTree(registry.rooms);
   const needle = query.trim().toLowerCase();
-  const inbox = hqInboxItems(registry);
+  const inbox = hqInboxItems(registry, now);
   // "Working" comes from the task board, not from presence: a contact with a running
   // task is working even while its session shows offline.
   const running = hqRunningSummary(registry.tasks);

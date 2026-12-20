@@ -77,6 +77,12 @@ export function HqStreamPane(props: {
   readonly onOpenTask: (task: HqTask | undefined) => void;
   /** Reply on a row: queues steering for the next round instead of plain chat. */
   readonly onReply: ((row: HqMessageSetting) => void) | undefined;
+  /** The user's answer rows to question cards, keyed by the question row id. */
+  readonly questionAnswers: ReadonlyMap<string, HqMessageSetting> | undefined;
+  /** Answers a question card's choice; undefined hides the answering affordance. */
+  readonly onAnswerQuestion:
+    | ((row: HqMessageSetting, optionIds: readonly string[]) => void)
+    | undefined;
   /** The row being replied to; renders the steering bar above the composer. */
   readonly replyTo: HqMessageSetting | undefined;
   readonly onCancelReply: (() => void) | undefined;
@@ -126,6 +132,8 @@ export function HqStreamPane(props: {
     onResend,
     onOpenTask,
     onReply,
+    questionAnswers,
+    onAnswerQuestion,
     replyTo,
     onCancelReply,
     draft,
@@ -329,6 +337,11 @@ export function HqStreamPane(props: {
                   agents={agents}
                   tasks={tasks}
                   task={item.row.kind === "task" ? taskForRow(item.row, tasks) : undefined}
+                  questionAnswer={
+                    item.row.question === undefined ? undefined : questionAnswers?.get(item.row.id)
+                  }
+                  now={now}
+                  onAnswerQuestion={onAnswerQuestion}
                   replyPreview={replyPreviewFor(item.row)}
                   retractable={retractableIds.has(item.row.id)}
                   onResend={onResend}

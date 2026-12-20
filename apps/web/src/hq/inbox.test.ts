@@ -215,6 +215,40 @@ describe("hqInboxItems", () => {
     expect(hqInboxItems(view)[0]?.createdAt).toBe(NOW - 30 * 60_000);
   });
 
+  it("lists an open question card until it is answered or its deadline passes", () => {
+    const deadline = NOW + 30 * 60_000;
+    const asked = row({
+      id: "q1",
+      body: "Approve the release?",
+      kind: "question",
+      question: {
+        options: [
+          { id: "option-1", label: "Yes" },
+          { id: "option-2", label: "No" },
+        ],
+        multiSelect: false,
+        deadline,
+      },
+    });
+    const open = saved([asked]);
+    const items = hqInboxItems(open, NOW);
+    expect(summary(items)).toEqual(["question:q1"]);
+    expect(items[0]?.title).toBe("D: Approve the release?");
+    // The deadline closes the card even without an answer.
+    expect(summary(hqInboxItems(open, deadline))).toEqual([]);
+    const answered = saved([
+      asked,
+      row({
+        id: "a1",
+        body: "Yes",
+        authorKey: "user",
+        replyToId: "q1",
+        questionAnswer: { questionId: "q1", optionIds: ["option-1"] },
+      }),
+    ]);
+    expect(summary(hqInboxItems(answered, NOW))).toEqual([]);
+  });
+
   it("empties as the user settles each cause", () => {
     const mention = row({ id: "m1", body: "@user please review", mentions: ["user"] });
     let registry: HqRegistry = hqRegistryAppendMessage(hqRegistryToEditable(null), mention);

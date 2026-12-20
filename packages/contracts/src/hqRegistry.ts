@@ -426,11 +426,40 @@ export const HqMessageKind = Schema.Literals([
   "mention",
   "activity",
   "result",
+  "question",
 ]);
 export type HqMessageKind = typeof HqMessageKind.Type;
 
 export const HqMessageDelivery = Schema.Literals(["pending", "sent", "failed"]);
 export type HqMessageDelivery = typeof HqMessageDelivery.Type;
+
+/** One choice on a question card. The id is stable within the card. */
+export const HqQuestionOption = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  label: TrimmedNonEmptyString,
+});
+export type HqQuestionOption = typeof HqQuestionOption.Type;
+
+/**
+ * Structured question attached to a room row of kind "question": a seat or the host asks the
+ * user to pick among choices before `deadline` (epoch milliseconds). The card keeps the
+ * question and its state in the room log, so an answer never depends on who is online.
+ */
+export const HqQuestionSetting = Schema.Struct({
+  options: Schema.Array(HqQuestionOption),
+  /** Whether the user may pick more than one choice. */
+  multiSelect: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Epoch milliseconds after which the card closes. */
+  deadline: Schema.Number,
+});
+export type HqQuestionSetting = typeof HqQuestionSetting.Type;
+
+/** The user's pick on a question card, carried by the answer row. */
+export const HqQuestionAnswer = Schema.Struct({
+  questionId: TrimmedNonEmptyString,
+  optionIds: Schema.Array(TrimmedNonEmptyString),
+});
+export type HqQuestionAnswer = typeof HqQuestionAnswer.Type;
 
 /** Moderator rules that leave a record; every one of them can be undone from the records tab. */
 export const HqModeratorAction = Schema.Literals([
@@ -495,6 +524,10 @@ export const HqMessageSetting = Schema.Struct({
   targetKey: Schema.optionalKey(TrimmedNonEmptyString),
   /** Record this row revokes: the undo of a mute or an auto-approval. */
   retractsId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Present on kind "question" rows: the choices and the moment the card closes. */
+  question: Schema.optionalKey(HqQuestionSetting),
+  /** Present on the user's answer row: which question it answers and the choices picked. */
+  questionAnswer: Schema.optionalKey(HqQuestionAnswer),
 });
 export type HqMessageSetting = typeof HqMessageSetting.Type;
 

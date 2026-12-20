@@ -14,6 +14,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { T3AppIcon } from "../T3AppIcon";
 import { HqAgentAvatar } from "./HqAvatar";
+import { HqQuestionCard } from "./HqQuestionCard";
 
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
@@ -291,6 +292,14 @@ export function HqMessageRow(props: {
   readonly row: HqMessageSetting;
   readonly agents: readonly HqAgent[];
   readonly task: HqTaskCardTask | undefined;
+  /** The user's answer row to a question card, when the room already carries one. */
+  readonly questionAnswer?: HqMessageSetting | undefined;
+  /** Wall clock for the card's deadline label (defaults to the row's own time). */
+  readonly now?: number | undefined;
+  /** Clicks a choice on a question card; undefined hides the answering affordance. */
+  readonly onAnswerQuestion?:
+    | ((row: HqMessageSetting, optionIds: readonly string[]) => void)
+    | undefined;
   /** The room's tasks, so retry/dependency ids can render as titles. */
   readonly tasks: readonly HqTaskSetting[] | undefined;
   /** Contacts eligible for the card's reassign picker (room members). */
@@ -311,6 +320,9 @@ export function HqMessageRow(props: {
     row,
     agents,
     task,
+    questionAnswer,
+    now,
+    onAnswerQuestion,
     tasks,
     reassignCandidates,
     addCandidates,
@@ -395,7 +407,15 @@ export function HqMessageRow(props: {
             ↩ {replyPreview}
           </div>
         ) : null}
-        {row.kind === "task" ? (
+        {row.question !== undefined ? (
+          <HqQuestionCard
+            row={row}
+            question={row.question}
+            answer={questionAnswer}
+            now={now ?? row.createdAt}
+            onAnswer={onAnswerQuestion}
+          />
+        ) : row.kind === "task" ? (
           <div className={cn("rounded-xl border px-3 py-2 text-sm", bubbleClass)} data-hq-task-card>
             <div className="flex items-start gap-2">
               <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{row.body}</div>
