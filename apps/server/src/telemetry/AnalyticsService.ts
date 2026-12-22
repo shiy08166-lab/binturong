@@ -65,14 +65,13 @@ function retryDelayMs(failures: number, random: number): number {
 }
 
 const TelemetryEnvConfig = Config.all({
-  posthogKey: Config.String("T3CODE_POSTHOG_KEY").pipe(
-    Config.withDefault("phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m"),
-  ),
-  posthogHost: Config.String("T3CODE_POSTHOG_HOST").pipe(
-    Config.withDefault("https://ingest.t3.codes"),
-  ),
-  // Binturong forks this default to off: the app must not phone upstream
-  // analytics servers unless the user opts back in through the environment.
+  // Binturong ships without an analytics destination. A build reports usage
+  // only when the operator supplies both a key and a host; the upstream T3
+  // Code key and ingest host are deliberately not carried over.
+  posthogKey: Config.String("T3CODE_POSTHOG_KEY").pipe(Config.option),
+  posthogHost: Config.String("T3CODE_POSTHOG_HOST").pipe(Config.option),
+  // Binturong forks this default to off: the app must not phone an analytics
+  // server unless the user opts back in through the environment.
   enabled: Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(false)),
   flushBatchSize: Config.Number("T3CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
@@ -80,6 +79,23 @@ const TelemetryEnvConfig = Config.all({
   ),
   wslDistroName: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
 });
+
+/** A configured value without surrounding whitespace; blank counts as unset. */
+function destinationValue(value: Option.Option<string>): string | undefined {
+  if (Option.isNone(value)) return undefined;
+  return value.value.trim() || undefined;
+}
+
+/** The operator-supplied analytics destination, or `undefined` when there is none. */
+function resolveDestination(
+  key: Option.Option<string>,
+  host: Option.Option<string>,
+): { readonly key: string; readonly host: string } | undefined {
+  const configuredKey = destinationValue(key);
+  const configuredHost = destinationValue(host);
+  if (configuredKey === undefined || configuredHost === undefined) return undefined;
+  return { key: configuredKey, host: configuredHost.replace(/\/+$/, "") };
+}
 
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
@@ -127,9 +143,11 @@ export const make = Effect.gen(function* () {
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
+  // Without a destination there is nothing to send to, whatever the switches say.
+  const destination = resolveDestination(telemetryConfig.posthogKey, telemetryConfig.posthogHost);
   // A cached PATH does not establish consent from the current login shell.
   const telemetryEnabled = Effect.suspend(() => {
-    if (!telemetryConfig.enabled || !policyAllows) return Effect.succeed(false);
+    if (!destination || !telemetryConfig.enabled || !policyAllows) return Effect.succeed(false);
     if (!awaitingShellConsent) return Effect.succeed(true);
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
       return Effect.succeed(false);
@@ -202,10 +220,10 @@ export const make = Effect.gen(function* () {
   const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
     events: ReadonlyArray<BufferedAnalyticsEvent>,
   ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
+    if (!destination || !(yield* telemetryEnabled) || !distinctId) return;
 
     const payload = {
-      api_key: telemetryConfig.posthogKey,
+      api_key: destination.key,
       batch: events.map((event) => ({
         uuid: event.uuid,
         event: event.event,
@@ -230,7 +248,7 @@ export const make = Effect.gen(function* () {
       })),
     };
 
-    yield* HttpClientRequest.post(`${telemetryConfig.posthogHost}/batch/`).pipe(
+    yield* HttpClientRequest.post(`${destination.host}/batch/`).pipe(
       HttpClientRequest.bodyJson(payload),
       Effect.flatMap(httpClient.execute),
       Effect.flatMap(HttpClientResponse.filterStatusOk),

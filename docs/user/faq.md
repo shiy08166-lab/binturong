@@ -67,9 +67,9 @@ Yes. Add another provider instance in Settings and give it its own keys and endp
 
 No. T3 Code is a serious developer tool. Locally runnable models are not capable of meaningful engineering work.
 
-## Does my code go to T3 servers?
+## Does my code go to Binturong or T3 servers?
 
-No. Your code and prompts go from your machine to your provider (Anthropic, OpenAI, etc.), not to us. With T3 Connect, traffic rides a Cloudflare tunnel (`cloudflared` on your machine). Our relay sets up the link. It does not proxy your HTTP or WebSocket sessions. T3 Code does send basic product usage events (provider, model, token totals, that kind of thing). No prompts, no file contents. That is the same on Tailscale, LAN, or T3 Connect. Set `T3CODE_TELEMETRY_ENABLED=false` if you want it off. [Product usage data](./telemetry.md)
+No. Binturong runs on your machine and operates no servers. Your code and prompts go from your machine to your provider (Anthropic, OpenAI, etc.), not to anyone else. That is the same on Tailscale, LAN, or SSH. Binturong ships with product usage telemetry off and without a destination: reports are sent only if you turn them on and supply your own key and host, and they never include prompts or file contents. [Product usage data](./telemetry.md) · [About this fork](../../FORK.md#user-data)
 
 ## Worktrees are eating my disk. How do I clean them up?
 

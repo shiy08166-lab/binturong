@@ -11,6 +11,8 @@
 <p align="center">
   <a href="https://github.com/shiy08166-lab/binturong/releases"><strong>Download</strong></a> ·
   <a href="./docs/README.md">Docs</a> ·
+  <a href="./FORK.md">About this fork</a> ·
+  <a href="./FORK.zh-CN.md">关于本分支</a> ·
   <a href="https://github.com/pingdotgg/t3code">Upstream T3 Code</a>
 </p>
 
@@ -55,6 +57,8 @@ Binturong needs one agent that is installed and signed in. For example, install 
 ## "Wait, what are you selling me?"
 
 Nothing. Binturong is a community fork of [T3 Code](https://t3.codes) by [Ping](https://github.com/pingdotgg) — credit for the original design and implementation belongs there. The fork exists to iterate fast on ideas upstream has not shipped, such as the heterogeneous-agent HQ contact layer.
+
+[About this fork](./FORK.md) records the relationship with upstream and how Binturong handles user data: it runs on your machine, it operates no servers, and usage telemetry is off by default and ships without a destination.
 
 We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, you have everything you need to fork and build the tool that you want.
 

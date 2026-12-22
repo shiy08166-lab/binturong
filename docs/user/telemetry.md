@@ -1,64 +1,57 @@
 # Product usage data
 
-The T3 Code server sends product usage events to T3 Code's own endpoint at `ingest.t3.codes`,
-associated with a hashed account or installation identifier. To count how many installations one person
-uses, the server also sends hashed account identifiers: your T3 Connect account, your OpenAI and
-Claude accounts when you are signed in, and a random identifier for each device that connects. The endpoint keeps a copy of each
-event and forwards events to PostHog. Events include the provider, model, reasoning effort,
-permission mode, turn and request results, duration, release channel, and token counts when
-available. Child-agent token counts are reported separately from the main agent's. Model names
-are sent only when they appear in a provider's public model list.
+**Binturong ships with product usage telemetry off and without a destination.** On a default
+install, nothing described on this page is sent. [About this fork](../../FORK.md#user-data) has the
+full statement.
 
-Product events do not include prompts, responses, file contents, authentication tokens, conversation IDs,
-raw provider events, or child-agent output.
+Binturong keeps the inherited telemetry mechanism only so that an operator who wants usage numbers
+for their own team can point them at their own account. Reports are sent only when all three are set
+in the server's environment:
 
-## Relay connection diagnostics
+- `T3CODE_TELEMETRY_ENABLED=true`
+- `T3CODE_POSTHOG_KEY`: your own project key
+- `T3CODE_POSTHOG_HOST`: your own ingest host
 
-T3 Code sends relay connection traces to Axiom to diagnose T3 Connect connectivity. These are
-separate from product events. Depending on the client version, traces can include connection
-timings, environment identifiers and the connected machine's name. Failed spans can include error
-messages and stack traces; error text can quote a value the app was handling.
+Binturong does not ship the upstream T3 Code key or ingest host, and the switch alone sends
+nothing.
 
-To disable product events and relay tracing from the server, set
-`T3CODE_TELEMETRY_ENABLED=false` in its environment before starting it. Relay tracing also stops
-when `T3CODE_OTEL_SDK_DISABLED` or `OTEL_SDK_DISABLED` turns OpenTelemetry export off.
+## Product events
 
-An administrator can turn product events and relay tracing off in the server and desktop app with
-a [managed policy](./managed-policy.md#other-capabilities). This does not control traces sent by
-separate browser or mobile clients.
+When a destination is configured, the server sends product usage events to it, associated with a
+hashed installation identifier. To count how many installations one person uses, the server can also
+send hashed account identifiers: the T3 Connect account, your OpenAI and Claude accounts when you
+are signed in, and a random identifier for each device that connects. The endpoint keeps a copy of
+each event. Events include the provider, model, reasoning effort, permission mode, turn and request
+results, duration, release channel, and token counts when available. Child-agent token counts are
+reported separately from the main agent's. Model names are sent only when they appear in a
+provider's public model list.
 
-The desktop app reads `T3CODE_TELEMETRY_ENABLED` from your shell profile (for example `~/.zshrc`) on macOS and
-Linux, so export it there and restart the app. On Windows, set it as a user environment variable.
+Product events do not include prompts, responses, file contents, authentication tokens, conversation
+IDs, raw provider events, or child-agent output.
 
-The web app in a browser, including one the `t3` CLI opens, does not read these environment
-variables. When its build has relay tracing configured, it sends its own connection traces even
-if the server has opted out. The browser app has no relay tracing toggle.
+## Upstream-only channels
 
-## Mobile app diagnostics
+Three channels in the inherited code belong to the upstream hosted service. Binturong builds do not
+connect to it, so they carry nothing and send nothing:
 
-When the iOS or Android app crashes or hits an error, it sends a report to T3 Code: the error
-message, the stack trace, the app version, and the device model and OS version. Each launch also
-sends startup timings, and every report carries a random ID for the install. Reports go through
-the T3 Connect relay to Axiom. They do not include your threads, prompts, or connection details,
-but an error message can quote a value the app was handling.
+- **Relay connection diagnostics.** Upstream sends relay connection traces to Axiom to diagnose T3
+  Connect connectivity. A Binturong build has no trace endpoint. If you deploy your own relay and
+  configure tracing, relay tracing follows `T3CODE_TELEMETRY_ENABLED` and also stops when
+  `T3CODE_OTEL_SDK_DISABLED` or `OTEL_SDK_DISABLED` turns OpenTelemetry export off.
+- **Mobile app diagnostics.** The upstream iOS and Android apps send crash reports and startup
+  timings through the T3 Connect relay. Binturong publishes no mobile app. The web UI in a phone
+  browser sends nothing on its own.
+- **Agent activity for mobile notifications.** Upstream's **Publish agent activity** setting sends
+  project and thread titles, model names, and activity status to the T3 Connect relay for
+  [mobile notifications](./mobile-notifications.md). With no relay configured, the setting has
+  nothing to publish to.
 
-To stop sending them, turn off **Send crash reports** in **Settings > About T3 Code > Diagnostics**.
+The desktop app reads `T3CODE_TELEMETRY_ENABLED` from your shell profile (for example `~/.zshrc`)
+on macOS and Linux, so export it there and restart the app. On Windows, set it as a user environment
+variable. The web app in a browser does not read these environment variables.
 
-The mobile app also sends relay connection traces when its build has tracing configured. These
-carry an identifier for the current app session. **Send crash reports** does not control these
-traces, and the mobile app has no separate relay tracing toggle. Server environment variables and
-managed policy do not disable mobile tracing.
-
-## Agent activity for mobile notifications
-
-When **Publish agent activity** is enabled on a host, it sends project and thread titles, model
-names, activity status, and environment and thread identifiers to the T3 Connect relay for
-[mobile notifications and live activities](./mobile-notifications.md). This is separate from
-product events and relay diagnostics. The telemetry opt-out does not disable it.
-
-To stop publishing, turn off **Publish agent activity** under **Settings > Sharing & access** on
-the host. Turning off notifications on a phone controls that phone's alerts, not the host's
-publishing setting.
+An administrator can turn product events and relay tracing off in the server and desktop app with a
+[managed policy](./managed-policy.md#other-capabilities).
 
 ## Export diagnostics to your own receiver
 
