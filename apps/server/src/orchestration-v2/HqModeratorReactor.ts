@@ -13,6 +13,7 @@ import {
   type HqRoomSetting,
   type HqTaskSetting,
   type OrchestrationV2DomainEvent,
+  type OrchestratorMcpFailure,
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -31,9 +32,21 @@ import { resolveDispatchTarget, type HqDispatchInstance } from "../mcp/toolkits/
 import { appendModeratorRecord, runModerator } from "../mcp/toolkits/hq/moderator.ts";
 import * as HqDispatch from "../mcp/toolkits/hq/dispatch.ts";
 import { HqRegistryEvents, type HqRegistryWriteEvent } from "../mcp/toolkits/hq/registryEvents.ts";
-import { persistRegistryChange } from "../mcp/toolkits/hq/registryWrite.ts";
+import { persistRegistryChange, type HqRegistryChange } from "../mcp/toolkits/hq/registryWrite.ts";
 import { withHqStandingRules } from "../mcp/toolkits/hq/standingRules.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  HQ_MODERATOR_RETRY_LIMIT,
+  hqModeratorAppendAttentionRow,
+  hqModeratorFailureBody,
+  hqModeratorFailureRowId,
+  hqModeratorHostAutoDispatchEnabled,
+  hqModeratorHostReminderBody,
+  hqModeratorHostReminderRowId,
+  hqModeratorMarkTaskRetryable,
+  hqModeratorProposedTaskForRoom,
+  hqModeratorRetryBackoffMs,
+} from "./HqModeratorResilience.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -297,6 +310,35 @@ const make = Effect.gen(function* () {
     }
   };
 
+  /** Bounded FIFO dedupe for retry schedules and host-room reminders. */
+  const makeBoundedKeySet = () => {
+    const keys: string[] = [];
+    const set = new Set<string>();
+    return (key: string): boolean => {
+      if (set.has(key)) return false;
+      keys.push(key);
+      set.add(key);
+      while (keys.length > SEEN_ROW_ID_LIMIT) {
+        const dropped = keys.shift();
+        if (dropped !== undefined) set.delete(dropped);
+      }
+      return true;
+    };
+  };
+  const markRetryKey = makeBoundedKeySet();
+  const markReminderKey = makeBoundedKeySet();
+  const markRetryTaskId = makeBoundedKeySet();
+
+  /** One registry write with the reactor's own service context attached. */
+  const persistRegistry = <A>(
+    change: (registry: HqRegistry) => Effect.Effect<HqRegistryChange<A>, OrchestratorMcpFailure>,
+  ) =>
+    persistRegistryChange(change).pipe(
+      Effect.provideService(Settings.ServerSettingsService, settings),
+      Effect.provideService(ThreadCommandExecutor.ThreadCommandExecutor, executor),
+      Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+    );
+
   /**
    * Batch completeness at consumption time: every member is terminal in the
    * registry, or its child thread already carried a terminal run this consumer
@@ -372,6 +414,299 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Bounded recovery state for one failed moderator round, keyed by (room, trigger). */
+  interface RoundFailureContext {
+    readonly roomId: string;
+    readonly triggerId: string;
+    readonly seatThreadId: ThreadId;
+    readonly moderatorKey: string;
+    readonly text: string;
+    readonly kind: string;
+    readonly batchKey?: string;
+    readonly preferredTaskId?: string;
+    attempts: number;
+    readonly failedRunIds: Set<string>;
+  }
+  const retryContexts = new Map<string, RoundFailureContext>();
+  const retryContextKeys: string[] = [];
+  const contextKeyFor = (roomId: string, triggerId: string): string => `${roomId}:${triggerId}`;
+  const rememberContext = (context: RoundFailureContext): RoundFailureContext => {
+    const key = contextKeyFor(context.roomId, context.triggerId);
+    const existing = retryContexts.get(key);
+    if (existing !== undefined) return existing;
+    retryContexts.set(key, context);
+    retryContextKeys.push(key);
+    while (retryContextKeys.length > SEEN_ROW_ID_LIMIT) {
+      const dropped = retryContextKeys.shift();
+      if (dropped !== undefined) retryContexts.delete(dropped);
+    }
+    return context;
+  };
+
+  /**
+   * t34 exhaustion: one deterministic attention row describing the failed round plus
+   * marking the still-proposed task failed so the web Retry action becomes available.
+   * The row id includes the task id when one exists; replays are no-ops.
+   */
+  const writeModeratorFailureRow = (context: RoundFailureContext, reason: string, at: number) =>
+    Effect.flatMap(clock.currentTimeMillis, (now) =>
+      persistRegistry((fresh) => {
+        const room = fresh.rooms.find((candidate) => candidate.id === context.roomId);
+        if (room === undefined || room.kind !== "group") {
+          return Effect.succeed({
+            persist: false,
+            registry: fresh,
+            roomId: context.roomId,
+            rows: [],
+            finish: () => Effect.void,
+          });
+        }
+        const task = hqModeratorProposedTaskForRoom(fresh, context.roomId, context.preferredTaskId);
+        const rowId = hqModeratorFailureRowId(context.roomId, context.triggerId, task?.id);
+        if ((fresh.messages ?? []).some((row) => row.id === rowId)) {
+          return Effect.succeed({
+            persist: false,
+            registry: fresh,
+            roomId: room.id,
+            rows: [],
+            finish: () => Effect.void,
+          });
+        }
+        const withRow = hqModeratorAppendAttentionRow(fresh, room, context.moderatorKey, {
+          id: rowId,
+          roomId: room.id,
+          kind: "system",
+          body: hqModeratorFailureBody(context.moderatorKey, context.attempts, reason),
+          mentions: [],
+          createdAt: now,
+          delivery: "sent",
+          attention: true,
+          action: "escalate",
+        });
+        const registry =
+          task === undefined ? withRow : hqModeratorMarkTaskRetryable(withRow, task, now, rowId);
+        return Effect.succeed({
+          persist: true,
+          registry,
+          roomId: room.id,
+          rows: [],
+          finish: () => Effect.void,
+        });
+      }),
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("hq moderator failure signal failed", { cause, at }),
+      ),
+      Effect.asVoid,
+    );
+
+  /**
+   * t34 retry: bounded backoff, one serialized `queue_after_active` round per attempt,
+   * deterministic command/message ids per attempt, and no new task creation. On exhaustion
+   * the failure row is written once.
+   */
+  const rearmWatchdogAfterRetry = Effect.fn("HqModeratorReactor.rearmWatchdogAfterRetry")(
+    function* (context: RoundFailureContext, attempt: number) {
+      const registry = yield* readRegistry;
+      if (registry === null) return;
+      const room = registry.rooms.find((candidate) => candidate.id === context.roomId);
+      if (room === undefined || room.kind !== "group") return;
+      const now = yield* clock.currentTimeMillis;
+      armWatchdog(
+        registry,
+        room,
+        context.moderatorKey,
+        context.seatThreadId,
+        context.triggerId,
+        now,
+        attempt,
+      );
+    },
+  );
+
+  const onRoundFailed: (
+    context: RoundFailureContext,
+    reason: string,
+    at: number,
+  ) => Effect.Effect<void, never, Scope.Scope> = Effect.fn("HqModeratorReactor.onRoundFailed")(
+    function* (context: RoundFailureContext, reason: string, at: number) {
+      if (context.attempts >= HQ_MODERATOR_RETRY_LIMIT) {
+        yield* writeModeratorFailureRow(context, reason, at);
+        return;
+      }
+      const attempt = context.attempts + 1;
+      if (!markRetryKey(`${contextKeyFor(context.roomId, context.triggerId)}:${attempt}`)) return;
+      context.attempts = attempt;
+      yield* forkParked(
+        Effect.sleep(Duration.millis(hqModeratorRetryBackoffMs(attempt))).pipe(
+          Effect.andThen(
+            dispatchRound(
+              context.roomId,
+              context.triggerId,
+              context.seatThreadId,
+              context.text,
+              "queue_after_active",
+              attempt,
+            ),
+          ),
+          Effect.matchEffect({
+            onFailure: (error) =>
+              Effect.flatMap(clock.currentTimeMillis, (now) =>
+                onRoundFailed(context, errorMessage(error), now),
+              ),
+            onSuccess: () => rearmWatchdogAfterRetry(context, attempt),
+          }),
+          Effect.catchCause((cause) => Effect.logWarning("hq moderator retry failed", { cause })),
+        ),
+      );
+    },
+  );
+
+  /**
+   * t35: a lightweight deterministic attention row for a host-moderated room thread
+   * that ended or failed without a task. No agent is dispatched by default.
+   */
+  const emitHostRoomReminder = Effect.fn("HqModeratorReactor.emitHostRoomReminder")(function* (
+    room: HqGroupRoom,
+    triggerId: string,
+    reason: string,
+  ) {
+    if (!markReminderKey(contextKeyFor(room.id, triggerId))) return;
+    const now = yield* clock.currentTimeMillis;
+    yield* persistRegistry((fresh) => {
+      const current = fresh.rooms.find((candidate) => candidate.id === room.id);
+      if (current === undefined || current.kind !== "group") {
+        return Effect.succeed({
+          persist: false,
+          registry: fresh,
+          roomId: room.id,
+          rows: [],
+          finish: () => Effect.void,
+        });
+      }
+      const id = hqModeratorHostReminderRowId(room.id, triggerId);
+      if ((fresh.messages ?? []).some((row) => row.id === id)) {
+        return Effect.succeed({
+          persist: false,
+          registry: fresh,
+          roomId: room.id,
+          rows: [],
+          finish: () => Effect.void,
+        });
+      }
+      const registry = hqModeratorAppendAttentionRow(fresh, current, "host", {
+        id,
+        roomId: room.id,
+        kind: "system",
+        body: hqModeratorHostReminderBody(reason),
+        mentions: [],
+        createdAt: now,
+        delivery: "sent",
+        attention: true,
+        action: "escalate",
+      });
+      return Effect.succeed({
+        persist: true,
+        registry,
+        roomId: room.id,
+        rows: [],
+        finish: () => Effect.void,
+      });
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("hq host room reminder failed", { cause })),
+      Effect.asVoid,
+    );
+  });
+
+  /** Default-off (HQ_MODERATOR_HOST_AUTO_DISPATCH=1) rule-engine fallback for host rooms. */
+  const handleHostAutoDispatch = Effect.fn("HqModeratorReactor.handleHostAutoDispatch")(function* (
+    registry: HqRegistry,
+    room: HqGroupRoom,
+    row: HqMessageSetting,
+    now: number,
+  ) {
+    if (hasRoundObservation(registry, row.id)) return;
+    if (floodWindowFull(room.id, now)) return;
+    if (yield* hourlyBudgetExhausted(registry, room, "host", now)) return;
+    const agent =
+      registry.agents.find((candidate) => candidate.key === row.mentions[0]) ??
+      registry.agents.find((candidate) => candidate.admission !== "pending");
+    if (agent === undefined || agent.admission === "pending") return;
+    const projectId = yield* roomProjectId(room.threadId);
+    if (projectId === undefined) return;
+    const taskId = `task-hq-host-${room.id}-${row.id}`;
+    const existing = (registry.tasks ?? []).find((candidate) => candidate.id === taskId);
+    if (existing !== undefined && existing.status !== "proposed") return;
+    const task: HqTaskSetting = existing ?? {
+      id: taskId,
+      title: row.body.trim().slice(0, 80) || `Host task ${room.id}`,
+      roomId: room.id,
+      agentKey: agent.key,
+      status: "proposed",
+      createdBy: "system",
+      dispatchOrigin: "system",
+    };
+    if (existing === undefined) {
+      yield* persistRegistry((fresh) =>
+        Effect.succeed({
+          persist: true,
+          registry: hqRegistryUpsertTask(fresh, task, now),
+          roomId: room.id,
+          rows: [],
+          finish: () => Effect.void,
+        }),
+      );
+    }
+    yield* hqDispatch
+      .dispatchTask({
+        registry,
+        task,
+        agent,
+        prompt: withHqStandingRules(row.body),
+        projectId,
+      })
+      .pipe(
+        Effect.catchCause((cause) => Effect.logWarning("hq host auto-dispatch failed", { cause })),
+      );
+    noteRoundTime(room.id, now);
+    yield* writeRoundObservation(room, agent.key, room.threadId, row.id, "host-auto");
+  });
+
+  /**
+   * t34 server-side support for the web Retry action: a failed task retried from the UI
+   * becomes a proposed task with `retryOf`. Dispatch it once through the existing headless
+   * dispatch path so the user's recovery works even if the moderator model is still broken.
+   */
+  const sweepRetryableTasks = Effect.fn("HqModeratorReactor.sweepRetryableTasks")(function* () {
+    const registry = yield* readRegistry;
+    if (registry === null) return;
+    const candidates = (registry.tasks ?? []).filter(
+      (task) => task.status === "proposed" && task.retryOf !== undefined,
+    );
+    if (candidates.length === 0) return;
+    for (const task of candidates) {
+      const room = registry.rooms.find((candidate) => candidate.id === task.roomId);
+      if (room === undefined) continue;
+      if (room.kind === "group") {
+        const moderatorKey = moderatorKeyForRoom(registry, room);
+        if (moderatorKey === undefined && !hqModeratorHostAutoDispatchEnabled()) continue;
+      }
+      const agent = registry.agents.find((candidate) => candidate.key === task.agentKey);
+      if (agent === undefined || agent.admission === "pending") continue;
+      if (!markRetryTaskId(task.id)) continue;
+      const projectId = yield* roomProjectId(room.threadId);
+      if (projectId === undefined) continue;
+      const prompt = withHqStandingRules(`Retry of ${task.retryOf}: ${task.title}`);
+      yield* hqDispatch
+        .dispatchTask({ registry, task, agent, prompt, projectId })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("hq moderator retry task dispatch failed", { cause }),
+          ),
+        );
+    }
+  });
+
   /**
    * KD8: one pending coordination obligation per forwarded moderator round,
    * keyed by trigger id. The deadline slides on any seat progress, and fires
@@ -385,6 +720,10 @@ const make = Effect.gen(function* () {
     readonly armedAtMs: number;
     /** Sliding deadline in milliseconds; any seat event pushes it out. */
     deadlineMs: number;
+    /** Current retry attempt (0 = initial round). */
+    readonly attempt: number;
+    /** Key of the bounded recovery context for this round. */
+    readonly contextKey: string;
   }
   const watchdogArms = new Map<string, WatchdogArm>();
 
@@ -395,6 +734,7 @@ const make = Effect.gen(function* () {
     seatThreadId: ThreadId,
     triggerId: string,
     now: number,
+    attempt = 0,
   ): void => {
     watchdogArms.set(triggerId, {
       roomId: room.id,
@@ -403,6 +743,8 @@ const make = Effect.gen(function* () {
       triggerId,
       armedAtMs: now,
       deadlineMs: now + watchdogThresholdMs(registry),
+      attempt,
+      contextKey: contextKeyFor(room.id, triggerId),
     });
   };
 
@@ -467,12 +809,26 @@ const make = Effect.gen(function* () {
     if (armed.length === 0) return;
     const now = yield* clock.currentTimeMillis;
     if (event.type === "run.updated" && event.payload.status === "failed") {
-      // An explicit driver failure never waits out the deadline.
-      for (const arm of armed) yield* fireWatchdogFallback(arm, now, "failed");
+      // An explicit driver failure never waits out the deadline: retry with bounded
+      // backoff first, then escalate once the retries are exhausted.
+      const runId = String(event.payload.id);
+      for (const arm of armed) {
+        watchdogArms.delete(arm.triggerId);
+        const context = retryContexts.get(arm.contextKey);
+        if (context === undefined || context.failedRunIds.has(runId)) {
+          yield* fireWatchdogFallback(arm, now, "failed");
+          continue;
+        }
+        context.failedRunIds.add(runId);
+        yield* onRoundFailed(context, "the moderator model turn failed", now);
+      }
       return;
     }
     if (event.type === "run.updated" && event.payload.status === "completed") {
-      for (const arm of armed) watchdogArms.delete(arm.triggerId);
+      for (const arm of armed) {
+        watchdogArms.delete(arm.triggerId);
+        retryContexts.delete(arm.contextKey);
+      }
       return;
     }
     const registry = yield* readRegistry;
@@ -485,15 +841,28 @@ const make = Effect.gen(function* () {
     if (watchdogArms.size === 0) return;
     const now = yield* clock.currentTimeMillis;
     const expired = [...watchdogArms.values()].filter((arm) => arm.deadlineMs <= now);
-    for (const arm of expired) yield* fireWatchdogFallback(arm, now, "timeout");
+    for (const arm of expired) {
+      retryContexts.delete(arm.contextKey);
+      yield* fireWatchdogFallback(arm, now, "timeout");
+    }
   });
 
   const watchdogLoop = Effect.forever(
     Effect.flatMap(clock.sleep(HQ_WATCHDOG_TICK), () =>
-      sweepWatchdog().pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("hq moderator watchdog sweep failed", { cause }),
-        ),
+      Effect.all(
+        [
+          sweepWatchdog().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("hq moderator watchdog sweep failed", { cause }),
+            ),
+          ),
+          sweepRetryableTasks().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("hq moderator retry task sweep failed", { cause }),
+            ),
+          ),
+        ],
+        { discard: true },
       ),
     ),
   );
@@ -712,15 +1081,17 @@ const make = Effect.gen(function* () {
     seatThreadId: ThreadId,
     text: string,
     dispatchMode: "start_immediately" | "queue_after_active",
+    attempt = 0,
   ) {
+    const attemptSuffix = attempt === 0 ? "" : `:retry-${attempt}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",
         createdBy: "system",
         creationSource: "server",
-        commandId: roundCommandIdFor(roomId, triggerId),
+        commandId: roundCommandIdFor(roomId, `${triggerId}${attemptSuffix}`),
         threadId: seatThreadId,
-        messageId: roundMessageIdFor(roomId, triggerId),
+        messageId: roundMessageIdFor(roomId, `${triggerId}${attemptSuffix}`),
         text,
         attachments: [],
         dispatchMode: { type: dispatchMode },
@@ -861,21 +1232,25 @@ const make = Effect.gen(function* () {
       yield* Effect.logDebug(`hq moderator round dropped: seat ${seatThreadId} is busy`);
       return;
     }
+    const text = buildScopedPrompt(room, moderator, registry, row, trigger);
+    const context = rememberContext({
+      roomId: room.id,
+      triggerId: row.id,
+      seatThreadId,
+      moderatorKey,
+      text,
+      kind: trigger.kind,
+      attempts: 0,
+      failedRunIds: new Set<string>(),
+    });
     const roundOutcome = yield* Effect.result(
-      dispatchRound(
-        room.id,
-        row.id,
-        seatThreadId,
-        buildScopedPrompt(room, moderator, registry, row, trigger),
-        "start_immediately",
-      ),
+      dispatchRound(room.id, row.id, seatThreadId, text, "start_immediately", 0),
     );
     if (roundOutcome._tag === "Failure") {
-      yield* recordIncident(
-        room,
-        moderatorKey,
-        row.id,
+      yield* onRoundFailed(
+        context,
         `Agentic moderator round failed: ${errorMessage(roundOutcome.failure)}`,
+        now,
       );
       return;
     }
@@ -996,7 +1371,25 @@ const make = Effect.gen(function* () {
       return;
     }
     const moderatorKey = moderatorKeyForRoom(registry, room);
-    if (moderatorKey === undefined) return;
+    if (moderatorKey === undefined) {
+      // t35: the host moderates this room; never auto-dispatch by default.
+      if (row.authorKey === "user" && row.kind === "task") {
+        if (hqModeratorHostAutoDispatchEnabled()) {
+          yield* handleHostAutoDispatch(registry, room, row, now);
+        } else if (
+          !(registry.tasks ?? []).some(
+            (task) => task.roomId === room.id && task.status !== "cancelled",
+          )
+        ) {
+          yield* emitHostRoomReminder(
+            room,
+            row.id,
+            "received a task request but no task was created",
+          );
+        }
+      }
+      return;
+    }
     const moderator = registry.agents.find((agent) => agent.key === moderatorKey);
     if (moderator === undefined || moderator.admission === "pending") return;
     if (row.authorKey === moderatorKey) return;
@@ -1014,6 +1407,26 @@ const make = Effect.gen(function* () {
     markTerminalRun(String(event.threadId));
     const registry = yield* readRegistry;
     if (registry === null) return;
+    const hostRoom = registry.rooms.find(
+      (candidate): candidate is HqGroupRoom =>
+        candidate.kind === "group" &&
+        candidate.threadId === event.threadId &&
+        moderatorKeyForRoom(registry, candidate) === undefined,
+    );
+    if (hostRoom !== undefined) {
+      // t35: the room thread ended or failed with a human moderator; no synthesis round.
+      const hasTask = (registry.tasks ?? []).some(
+        (task) => task.roomId === hostRoom.id && task.status !== "cancelled",
+      );
+      if (run.status === "failed" || !hasTask) {
+        yield* emitHostRoomReminder(
+          hostRoom,
+          `run:${run.id}`,
+          run.status === "failed" ? "failed" : "ended without creating a task",
+        );
+      }
+      return;
+    }
     const task = (registry.tasks ?? []).find(
       (candidate) => candidate.providerRef === String(event.threadId),
     );
@@ -1068,21 +1481,26 @@ const make = Effect.gen(function* () {
     // A busy seat queues the round (queue_after_active) instead of dropping it; the
     // engine parks the message until the active run settles, so no synthesis wake
     // is lost. Consuming the queued run is the engine's contract.
+    const text = buildSynthesisPrompt(room, moderator, freshParent, freshBatch, complete);
+    const context = rememberContext({
+      roomId: room.id,
+      triggerId,
+      seatThreadId,
+      moderatorKey,
+      text,
+      kind: "synthesis",
+      batchKey: freshParent.id,
+      attempts: 0,
+      failedRunIds: new Set<string>(),
+    });
     const roundOutcome = yield* Effect.result(
-      dispatchRound(
-        room.id,
-        triggerId,
-        seatThreadId,
-        buildSynthesisPrompt(room, moderator, freshParent, freshBatch, complete),
-        "queue_after_active",
-      ),
+      dispatchRound(room.id, triggerId, seatThreadId, text, "queue_after_active", 0),
     );
     if (roundOutcome._tag === "Failure") {
-      yield* recordIncident(
-        room,
-        moderatorKey,
-        triggerId,
+      yield* onRoundFailed(
+        context,
         `Agentic moderator synthesis round failed: ${errorMessage(roundOutcome.failure)}`,
+        now,
       );
       return;
     }

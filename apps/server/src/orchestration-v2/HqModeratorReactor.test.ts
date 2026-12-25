@@ -57,6 +57,7 @@ import {
 } from "../mcp/toolkits/hq/registryEvents.ts";
 import { HqToolkit } from "../mcp/toolkits/hq/tools.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { HQ_MODERATOR_HOST_AUTO_DISPATCH_ENV } from "./HqModeratorResilience.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import {
@@ -78,6 +79,15 @@ const environmentId = EnvironmentId.make("environment:hq");
 const drain: Effect.Effect<void> = Effect.repeat(Effect.yieldNow, { times: 30 }).pipe(
   Effect.asVoid,
 );
+
+// The Effect lint bans `process.env` inside Effect generators, so the t35 flag test
+// reaches the environment through these plain helpers instead.
+const currentHostAutoDispatchFlag = (): string | undefined =>
+  process.env[HQ_MODERATOR_HOST_AUTO_DISPATCH_ENV];
+const setHostAutoDispatchFlag = (value: string | undefined): void => {
+  if (value === undefined) delete process.env[HQ_MODERATOR_HOST_AUTO_DISPATCH_ENV];
+  else process.env[HQ_MODERATOR_HOST_AUTO_DISPATCH_ENV] = value;
+};
 
 const moderatorAgent: HqAgentSetting = {
   key: "mod",
@@ -634,18 +644,29 @@ describe("HqModeratorReactor", () => {
     }),
   );
 
-  it.effect("records an attention incident when the round dispatch fails", () =>
-    Effect.gen(function* () {
-      const harness = makeHarness({ seatProvisioned: true, failRoundDispatch: true });
-      yield* runDomainEvents(harness, [triggerRow()]);
-      expect(harness.seatRounds).toHaveLength(1);
-      const incidents = (harness.registry().messages ?? []).filter((row) =>
-        row.id.startsWith("hq-mod-incident:"),
-      );
-      expect(incidents).toHaveLength(1);
-      expect(incidents[0]?.body).toContain("Agentic moderator round failed");
-      expect(harness.registry().observations).toHaveLength(0);
-    }),
+  it.effect(
+    "retries a failed round dispatch with bounded backoff and then raises one attention row",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({ seatProvisioned: true, failRoundDispatch: true });
+        yield* runDomainEvents(harness, [triggerRow()]);
+        expect(harness.seatRounds).toHaveLength(1);
+        yield* TestClock.adjust("10 seconds");
+        yield* drain;
+        expect(harness.seatRounds).toHaveLength(3);
+        const failures = (harness.registry().messages ?? []).filter((row) =>
+          row.id.startsWith("hq-mod-failure:"),
+        );
+        expect(failures).toHaveLength(1);
+        expect(failures[0]?.id).toBe("hq-mod-failure:g1:row-1");
+        expect(failures[0]?.attention).toBe(true);
+        expect(failures[0]?.body).toContain("simulated message.dispatch failure");
+        expect(harness.seatRounds.slice(1).map((round) => round.dispatchMode)).toEqual([
+          "queue_after_active",
+          "queue_after_active",
+        ]);
+        expect(harness.registry().observations).toHaveLength(0);
+      }),
   );
 
   it.effect("ignores system, mirror, unmentioned and self rows in group rooms", () =>
@@ -1217,17 +1238,34 @@ describe("HqModeratorReactor watchdog (KD8)", () => {
     }),
   );
 
-  it.effect("a failed seat run escalates immediately without waiting for the deadline", () =>
+  it.effect("a failed seat run retries with bounded backoff before escalating", () =>
     Effect.gen(function* () {
       const harness = makeHarness();
       yield* runDomainEvents(harness, [triggerRow()]);
       yield* harness.publishDomainEvent(seatRunEvent("run.updated", "failed"));
       yield* drain;
-      const cards = stuckCards(harness);
-      expect(cards).toHaveLength(1);
-      expect(cards[0]?.id).toBe("mod-stuck:row-1");
-      expect(cards[0]?.attention).toBe(true);
-      expect(cards[0]?.body).toContain("'s coordination run failed.");
+      expect(stuckCards(harness)).toHaveLength(0);
+      yield* TestClock.adjust("2 seconds");
+      yield* drain;
+      expect(harness.seatRounds).toHaveLength(2);
+      yield* harness.publishDomainEvent(
+        seatRunEvent("run.updated", "failed", "run-seat-1-retry-1"),
+      );
+      yield* drain;
+      yield* TestClock.adjust("4 seconds");
+      yield* drain;
+      expect(harness.seatRounds).toHaveLength(3);
+      yield* harness.publishDomainEvent(
+        seatRunEvent("run.updated", "failed", "run-seat-1-retry-2"),
+      );
+      yield* drain;
+      expect(stuckCards(harness)).toHaveLength(0);
+      const failures = (harness.registry().messages ?? []).filter((row) =>
+        row.id.startsWith("hq-mod-failure:"),
+      );
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.attention).toBe(true);
+      expect(failures[0]?.body).toContain("the moderator model turn failed");
     }),
   );
 
@@ -1254,9 +1292,227 @@ describe("HqModeratorReactor watchdog (KD8)", () => {
       yield* drain;
       expect(stuckCards(harness)).toHaveLength(0);
       const incidents = (harness.registry().messages ?? []).filter((row) =>
-        row.id.startsWith("hq-mod-incident:"),
+        row.id.startsWith("hq-mod-failure:"),
       );
       expect(incidents).toHaveLength(1);
+    }),
+  );
+});
+
+describe("HqModeratorReactor resilience (t34/t35)", () => {
+  const seatRunEvent = (
+    type: "run.created" | "run.updated",
+    status?: "running" | "completed" | "failed",
+    runId = "run-seat-1",
+  ) => ({
+    type,
+    threadId: seatThreadId,
+    payload: {
+      id: runId,
+      threadId: seatThreadId,
+      ...(status === undefined ? {} : { status }),
+      providerSessionId: "session-seat",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  });
+
+  const failureRows = (harness: ReturnType<typeof makeHarness>) =>
+    (harness.registry().messages ?? []).filter((row) => row.id.startsWith("hq-mod-failure:"));
+
+  const proposedTask: HqTaskSetting = {
+    id: "task-proposed-1",
+    title: "Draft release notes",
+    roomId: "g1",
+    agentKey: "mod",
+    status: "proposed",
+  };
+
+  it.effect(
+    "t34: a failed moderator turn signals the inbox and makes the proposed task retryable",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          registry: registryWith({ tasks: [proposedTask] }),
+          seatProvisioned: true,
+        });
+        yield* runDomainEvents(harness, [triggerRow()]);
+        yield* harness.publishDomainEvent(seatRunEvent("run.updated", "failed"));
+        yield* drain;
+        // First retry after 1.5s backoff, with a serialized queue_after_active dispatch.
+        yield* TestClock.adjust("2 seconds");
+        yield* drain;
+        expect(harness.seatRounds).toHaveLength(2);
+        yield* harness.publishDomainEvent(
+          seatRunEvent("run.updated", "failed", "run-seat-1-retry-1"),
+        );
+        yield* drain;
+        // Second retry after 3s backoff.
+        yield* TestClock.adjust("4 seconds");
+        yield* drain;
+        expect(harness.seatRounds).toHaveLength(3);
+        yield* harness.publishDomainEvent(
+          seatRunEvent("run.updated", "failed", "run-seat-1-retry-2"),
+        );
+        yield* drain;
+
+        const failures = failureRows(harness);
+        expect(failures).toHaveLength(1);
+        expect(failures[0]?.id).toBe("hq-mod-failure:g1:row-1:task-proposed-1");
+        expect(failures[0]?.attention).toBe(true);
+        expect(failures[0]?.body).toContain("failed");
+        expect(harness.registry().tasks.find((t) => t.id === "task-proposed-1")?.status).toBe(
+          "failed",
+        );
+        expect(harness.seatRounds).toHaveLength(3);
+        expect(harness.seatRounds.slice(1).map((round) => round.dispatchMode)).toEqual([
+          "queue_after_active",
+          "queue_after_active",
+        ]);
+      }),
+  );
+
+  it.effect("t34: a successful retry settles the watchdog and writes no failure row", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        registry: registryWith({ tasks: [proposedTask] }),
+        seatProvisioned: true,
+      });
+      yield* runDomainEvents(harness, [triggerRow()]);
+      yield* harness.publishDomainEvent(seatRunEvent("run.updated", "failed"));
+      yield* drain;
+      yield* TestClock.adjust("2 seconds");
+      yield* drain;
+      yield* harness.publishDomainEvent(
+        seatRunEvent("run.updated", "completed", "run-seat-1-retry-1"),
+      );
+      yield* drain;
+      yield* TestClock.adjust("10 minutes");
+      yield* drain;
+      expect(harness.seatRounds).toHaveLength(2);
+      expect(failureRows(harness)).toHaveLength(0);
+      expect(
+        (harness.registry().messages ?? []).some((row) => row.id.startsWith("mod-stuck:")),
+      ).toBe(false);
+      expect(harness.registry().tasks.find((t) => t.id === proposedTask.id)?.status).toBe(
+        "proposed",
+      );
+    }),
+  );
+
+  it.effect("t34: a web-retried failed task dispatches once through the existing path", () =>
+    Effect.gen(function* () {
+      const retryTask: HqTaskSetting = {
+        ...proposedTask,
+        id: "task-retry-1",
+        retryOf: proposedTask.id,
+        status: "proposed",
+      };
+      const harness = makeHarness({
+        registry: registryWith({ tasks: [proposedTask, retryTask] }),
+        seatProvisioned: true,
+      });
+      yield* runDomainEvents(harness, []);
+      yield* TestClock.adjust("2 seconds");
+      yield* drain;
+      expect(harness.dispatched).toHaveLength(1);
+      expect(harness.dispatched[0]?.task.id).toBe("task-retry-1");
+      expect(harness.registry().tasks.find((t) => t.id === "task-retry-1")?.status).toBe("running");
+      yield* TestClock.adjust("10 seconds");
+      yield* drain;
+      expect(harness.dispatched).toHaveLength(1);
+      expect(failureRows(harness)).toHaveLength(0);
+    }),
+  );
+
+  const hostRegistry: HqRegistry = {
+    ...baseRegistry,
+    rooms: [
+      {
+        id: "g1",
+        kind: "group",
+        name: "Host Room",
+        threadId: roomThreadId,
+        memberKeys: ["mod"],
+        observerKeys: [],
+      },
+    ],
+  };
+
+  const roomThreadEvent = (status: "completed" | "failed", runId = "run-room-1") => ({
+    type: "run.updated",
+    threadId: roomThreadId,
+    payload: {
+      id: runId,
+      threadId: roomThreadId,
+      status,
+      providerSessionId: "session-room",
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  });
+
+  const reminderRows = (harness: ReturnType<typeof makeHarness>) =>
+    (harness.registry().messages ?? []).filter((row) => row.id.startsWith("hq-mod-host-reminder:"));
+
+  it.effect("t35: a host-moderated room thread ending without a task emits one reminder", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ registry: hostRegistry, seatProvisioned: true });
+      yield* runDomainEvents(harness, [], [roomThreadEvent("completed")]);
+      yield* harness.publishDomainEvent(roomThreadEvent("completed", "run-room-1"));
+      yield* drain;
+      const reminders = reminderRows(harness);
+      expect(reminders).toHaveLength(1);
+      expect(reminders[0]?.id).toBe("hq-mod-host-reminder:g1:run:run-room-1");
+      expect(reminders[0]?.attention).toBe(true);
+      expect(reminders[0]?.body).toContain("ended without creating a task");
+      expect(harness.seatRounds).toHaveLength(0);
+      expect(harness.dispatched).toHaveLength(0);
+    }),
+  );
+
+  it.effect("t35: a failed host-moderated room thread emits a reminder", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ registry: hostRegistry, seatProvisioned: true });
+      yield* runDomainEvents(harness, [], [roomThreadEvent("failed")]);
+      const reminders = reminderRows(harness);
+      expect(reminders).toHaveLength(1);
+      expect(reminders[0]?.body).toContain("failed");
+      expect(harness.seatRounds).toHaveLength(0);
+      expect(harness.dispatched).toHaveLength(0);
+    }),
+  );
+
+  it.effect("t35: a host-moderated room with a task does not emit an end reminder", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        registry: { ...hostRegistry, tasks: [dispatchTask({ status: "running" })] },
+        seatProvisioned: true,
+      });
+      yield* runDomainEvents(harness, [], [roomThreadEvent("completed")]);
+      expect(reminderRows(harness)).toHaveLength(0);
+      expect(harness.seatRounds).toHaveLength(0);
+    }),
+  );
+
+  it.effect("t35: host task rows only auto-dispatch behind the default-off opt-in flag", () =>
+    Effect.gen(function* () {
+      const previous = currentHostAutoDispatchFlag();
+      yield* Effect.sync(() => setHostAutoDispatchFlag(undefined));
+      yield* Effect.gen(function* () {
+        const off = makeHarness({ registry: hostRegistry, seatProvisioned: true });
+        yield* runDomainEvents(off, [triggerRow({ id: "row-task", kind: "task" })]);
+        expect(reminderRows(off)).toHaveLength(1);
+        expect(off.dispatched).toHaveLength(0);
+        expect(off.registry().tasks ?? []).toHaveLength(0);
+
+        yield* Effect.sync(() => setHostAutoDispatchFlag("1"));
+        const on = makeHarness({ registry: hostRegistry, seatProvisioned: true });
+        yield* runDomainEvents(on, [triggerRow({ id: "row-task", kind: "task" })]);
+        expect(reminderRows(on)).toHaveLength(0);
+        expect(on.dispatched).toHaveLength(1);
+        expect(on.registry().tasks ?? []).toHaveLength(1);
+      }).pipe(Effect.ensuring(Effect.sync(() => setHostAutoDispatchFlag(previous))));
     }),
   );
 });
