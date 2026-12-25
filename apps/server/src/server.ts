@@ -96,6 +96,8 @@ import {
   layer as HqModeratorReactorLayer,
 } from "./orchestration-v2/HqModeratorReactor.ts";
 import * as HqFollowUpReactor from "./orchestration-v2/HqFollowUpReactor.ts";
+import * as HqRoomMemoryReactor from "./orchestration-v2/HqRoomMemoryReactor.ts";
+import * as HqScheduledWakeReactor from "./orchestration-v2/HqScheduledWakeReactor.ts";
 import * as HqCrossReviewReactor from "./orchestration-v2/HqCrossReviewReactor.ts";
 import { layer as hqRegistryEventsLayer } from "./mcp/toolkits/hq/registryEvents.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -753,9 +755,14 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(HqModeratorReactorLayer),
     // AC-24 direct tasks go through HqDispatch, which resolves provider adapters from
     // the registry; scope the registry to this block so the residual does not leak.
+    // t25: wrap the dispatch so every seat prompt carries the room's pinned memory.
     Layer.provide(
-      HqDispatch.layer.pipe(
-        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      HqRoomMemoryReactor.withRoomMemoryDispatchLayer.pipe(
+        Layer.provide(
+          HqDispatch.layer.pipe(
+            Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+          ),
+        ),
       ),
     ),
     Layer.provide(RuntimeLayer.layerProjectService),
@@ -767,6 +774,22 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(HqFollowUpReactor.layer)),
+  // t25: fold moderator `[room-memory]` synthesis blocks into one pinned room-log row
+  // and a per-room markdown file under the state directory.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqRoomMemoryReactor.HqRoomMemoryReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(HqRoomMemoryReactor.layer)),
+  // t26: scheduled tasks wrapped in a wake envelope deliver their finished run
+  // back to the named HQ room with a deterministic receipt row.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* HqScheduledWakeReactor.HqScheduledWakeReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(HqScheduledWakeReactor.layer)),
   // t31: finished group tasks are cross-reviewed by another model family; the pipeline
   // dispatches its review and fix steps through HqDispatch like AC-24 direct tasks.
   Layer.effectDiscard(
@@ -777,8 +800,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(
     Layer.provide(HqCrossReviewReactor.layer),
     Layer.provide(
-      HqDispatch.layer.pipe(
-        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      HqRoomMemoryReactor.withRoomMemoryDispatchLayer.pipe(
+        Layer.provide(
+          HqDispatch.layer.pipe(
+            Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+          ),
+        ),
       ),
     ),
     Layer.provide(RuntimeLayer.layerProjectService),

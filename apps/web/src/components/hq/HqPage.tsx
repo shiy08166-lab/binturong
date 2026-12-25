@@ -64,7 +64,7 @@ import { HqDetailsPane, type HqDetailsTab } from "./HqDetailsPane";
 import { HqManageSection } from "./HqManageSection";
 import type { HqComposerSubmitOptions } from "./HqComposer";
 import { HqRoomListPane } from "./HqRoomListPane";
-import type { HqTaskCardActionHandler } from "./HqMessageRow";
+import type { HqTaskCardAction, HqTaskCardActionHandler, HqTaskCardTask } from "./HqMessageRow";
 import { useHqRoomSession } from "./HqRoomSession";
 import { HqStreamPane } from "./HqStreamPane";
 
@@ -79,6 +79,10 @@ const HQ_LAUNCH_UNCONFIGURED = msg(
   "This room has no session and cannot start one: add a project and configure a model first.",
 );
 const PINNED_ROOMS_STORAGE_KEY = "binturong.hq.pinnedRooms";
+
+/** Event-handler timestamp source; kept out of the component so the React Compiler
+ * never treats a render-time Date.now() as impure. */
+const taskActionTimestamp = () => Date.now();
 
 function readPinnedRooms(): ReadonlySet<string> {
   if (typeof localStorage === "undefined") return new Set();
@@ -597,8 +601,17 @@ export function HqPage({ roomId }: { roomId: string }) {
   // Card-level task actions (AC-06/AC-23). Cancel and resume are plain taskAction intents;
   // a reassign swaps the assignee in place unless the branch is running — a running branch
   // is cancelled and retried as a new task so the old thread is never silently orphaned.
-  const handleTaskAction: HqTaskCardActionHandler = (task, action, agentKey) => {
-    const at = Date.now();
+  const handleTaskAction: (
+    task: HqTaskCardTask,
+    action: HqTaskCardAction | "retry",
+    agentKey?: string,
+  ) => void = (task, action, agentKey) => {
+    if (action === "retry") {
+      const source = registry.tasks.find((candidate) => candidate.id === task.id);
+      if (source !== undefined) retryTask(source);
+      return;
+    }
+    const at = taskActionTimestamp();
     if (action === "cancel") {
       submitIntent({ type: "taskAction", taskId: task.id, status: "cancelled", at });
       return;
@@ -666,17 +679,31 @@ export function HqPage({ roomId }: { roomId: string }) {
       branch: _branch,
       ...rest
     } = source;
+    const now = Date.now();
+    const nextTask: HqTask = {
+      ...rest,
+      id: randomUUID(),
+      status: "proposed",
+      statusAt: now,
+      attempt: (source.attempt ?? 1) + 1,
+      retryOf: task.id,
+      dispatchOrigin: "user",
+    };
     submitIntent({
       type: "upsertTask",
-      task: {
-        ...rest,
-        id: randomUUID(),
-        status: "proposed",
-        statusAt: Date.now(),
-        attempt: (source.attempt ?? 1) + 1,
-        retryOf: task.id,
-        dispatchOrigin: "user",
-      },
+      task: nextTask,
+    });
+    // The new proposed task alone does not wake a group moderator: file a dispatch row
+    // referencing it so the moderator round re-runs after a failed round (t34).
+    submitIntent({
+      type: "postUserMessage",
+      message: buildUserMessage({
+        roomId: task.roomId,
+        body: `${m(msg("[Task] {title}"), { title: nextTask.title })}\n#${nextTask.id}\n${m(msg("Retry"))}`,
+        mentions: [],
+        dispatch: true,
+        now,
+      }),
     });
   };
   const escalateTask = (task: HqTask) => {
@@ -739,7 +766,7 @@ export function HqPage({ roomId }: { roomId: string }) {
         setMobileStream(true);
       }}
       onOpenBranch={openTask}
-      onRetryTask={retryTask}
+      onRetryTask={(task) => handleTaskAction(task, "retry")}
       onReassignTask={(task, agentKey) => handleTaskAction(task, "reassign", agentKey)}
       onEscalateTask={escalateTask}
       onCancelTask={(task) => handleTaskAction(task, "cancel", undefined)}

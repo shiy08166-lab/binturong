@@ -24,6 +24,7 @@ import {
 
 import { hqCrossReviewCard, hqTaskKind, type HqCrossReviewCard } from "../../hq/crossReview";
 import { hqTaskStatusLabel, retractableRecords, taskForRow } from "../../hq/chat";
+import { hqModeratorFailureForTask } from "../../hq/inbox";
 import {
   hqTasksForRoom,
   type HqAgent,
@@ -381,64 +382,81 @@ export function HqDetailsPane(props: {
   const taskActions = (task: HqTask) => {
     const terminal = task.status === "done" || task.status === "cancelled";
     const failed = task.status === "failed";
-    const canRetry = failed && props.onRetryTask !== undefined;
+    const failure =
+      props.onRetryTask === undefined
+        ? undefined
+        : hqModeratorFailureForTask(registry.messages, task, registry.tasks);
+    const canRetry = (failed || failure !== undefined) && props.onRetryTask !== undefined;
     const canEscalate = failed && props.onEscalateTask !== undefined;
     const canReassign = !terminal && props.onReassignTask !== undefined;
     const canCancel = !terminal && !failed && props.onCancelTask !== undefined;
-    if (!canRetry && !canEscalate && !canReassign && !canCancel) return null;
+    if (failure === undefined && !canRetry && !canEscalate && !canReassign && !canCancel) {
+      return null;
+    }
     return (
-      <div className="mt-1 flex flex-wrap gap-1">
-        {canRetry ? (
-          <Button
-            type="button"
-            size="micro"
-            variant="outline"
-            onClick={() => props.onRetryTask?.(task)}
-            data-hq-retry-task={task.id}
+      <div className="mt-1 flex flex-col gap-1">
+        {failure !== undefined ? (
+          <p
+            className="text-destructive rounded-md border border-destructive/40 px-2 py-1 text-xs"
+            data-hq-task-failure-reason={task.id}
+            data-hq-task-failure-row={failure.id}
           >
-            <RotateCcw />
-            <T>Retry</T>
-          </Button>
+            {failure.body.trim()}
+          </p>
         ) : null}
-        {canEscalate ? (
-          <Button
-            type="button"
-            size="micro"
-            variant="outline"
-            onClick={() => props.onEscalateTask?.(task)}
-            data-hq-escalate-task={task.id}
-          >
-            <TriangleAlert />
-            <T>Escalate</T>
-          </Button>
-        ) : null}
-        {canReassign ? (
-          <Button
-            type="button"
-            size="micro"
-            variant="outline"
-            onClick={() => {
-              setReassignKey(null);
-              setConfirm({ kind: "reassign", task });
-            }}
-            data-hq-reassign-task={task.id}
-          >
-            <ArrowLeftRight />
-            <T>Reassign</T>
-          </Button>
-        ) : null}
-        {canCancel ? (
-          <Button
-            type="button"
-            size="micro"
-            variant="destructive-outline"
-            onClick={() => setConfirm({ kind: "cancel", task })}
-            data-hq-cancel-task={task.id}
-          >
-            <Ban />
-            <T>Cancel task</T>
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap gap-1">
+          {canRetry ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="outline"
+              onClick={() => props.onRetryTask?.(task)}
+              data-hq-retry-task={task.id}
+            >
+              <RotateCcw />
+              <T>Retry</T>
+            </Button>
+          ) : null}
+          {canEscalate ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="outline"
+              onClick={() => props.onEscalateTask?.(task)}
+              data-hq-escalate-task={task.id}
+            >
+              <TriangleAlert />
+              <T>Escalate</T>
+            </Button>
+          ) : null}
+          {canReassign ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="outline"
+              onClick={() => {
+                setReassignKey(null);
+                setConfirm({ kind: "reassign", task });
+              }}
+              data-hq-reassign-task={task.id}
+            >
+              <ArrowLeftRight />
+              <T>Reassign</T>
+            </Button>
+          ) : null}
+          {canCancel ? (
+            <Button
+              type="button"
+              size="micro"
+              variant="destructive-outline"
+              onClick={() => setConfirm({ kind: "cancel", task })}
+              data-hq-cancel-task={task.id}
+            >
+              <Ban />
+              <T>Cancel task</T>
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   };

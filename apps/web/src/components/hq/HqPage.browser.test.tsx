@@ -536,3 +536,86 @@ it("the cross-review switch in Manage files setRoomCrossReview for its group roo
   // No dialog: turning it off is immediate.
   expect(screen.container.querySelector("[data-hq-task-confirm]")).toBeNull();
 });
+
+it("a moderator-round failure shows its reason in the inbox and task row, and retry re-dispatches", async () => {
+  resetHarness();
+  const reason = "Agentic moderator round failed: provider quota exceeded";
+  const base = harness.editable.current as HqRegistry;
+  harness.editable.current = {
+    ...base,
+    messages: [
+      ...(base.messages ?? []),
+      ledgerRow({
+        id: "hq-mod-failure:group:trigger-row-3:task-4",
+        authorKey: "system",
+        kind: "system",
+        body: reason,
+        mentions: [],
+        createdAt: NOW - 5_000,
+        attention: true,
+      }),
+    ],
+    tasks: [
+      ...base.tasks,
+      {
+        id: "task-4",
+        title: "Retry moderator round",
+        roomId: "group",
+        agentKey: "claude",
+        status: "proposed",
+        statusAt: NOW - 15_000,
+      },
+    ],
+  };
+  await using screen = await render(<HqPage roomId="group" />);
+
+  const inboxItem = screen.container.querySelector('[data-hq-inbox-kind="moderator_failed"]');
+  expect(inboxItem?.textContent).toContain(reason);
+  const tasksTab = Array.from(screen.container.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === m(msg("Tasks")),
+  );
+  expect(tasksTab).toBeTruthy();
+  await userEvent.click(tasksTab!);
+  const failure = screen.container.querySelector('[data-hq-task-failure-reason="task-4"]');
+  expect(failure?.textContent).toContain(reason);
+
+  const retry = screen.container.querySelector('[data-hq-retry-task="task-4"]');
+  expect(retry).toBeTruthy();
+  await userEvent.click(retry!);
+
+  const upserts = intentsOf("upsertTask");
+  expect(upserts).toHaveLength(1);
+  expect(upserts[0]!.task.retryOf).toBe("task-4");
+  expect(upserts[0]!.task.status).toBe("proposed");
+  const posted = intentsOf("postUserMessage");
+  expect(posted).toHaveLength(1);
+  expect(posted[0]!.message.kind).toBe("task");
+  expect(posted[0]!.message.body).toContain(upserts[0]!.task.id);
+});
+
+it("a host-moderated room thread ending without a task shows a lightweight inbox reminder", async () => {
+  resetHarness();
+  const base = harness.editable.current as HqRegistry;
+  harness.editable.current = {
+    ...base,
+    rooms: base.rooms.map((room, index) =>
+      index === 0 ? { ...room, ownerKey: undefined as unknown as string } : room,
+    ),
+    messages: [
+      ...(base.messages ?? []),
+      ledgerRow({
+        id: "hq-mod-host-reminder:group:trigger-row-2",
+        authorKey: "system",
+        kind: "system",
+        body: "Host room thread ended without a task",
+        mentions: [],
+        createdAt: NOW - 5_000,
+        attention: true,
+      }),
+    ],
+  };
+  await using screen = await render(<HqPage roomId="group" />);
+  expect(
+    screen.container.querySelector('[data-hq-inbox-kind="host_reminder"]')?.textContent,
+  ).toContain("Host room thread ended without a task");
+});

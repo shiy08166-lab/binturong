@@ -9,7 +9,14 @@ import {
   type HqTaskSetting,
 } from "@t3tools/contracts";
 
-import { hqInboxItems, hqWaitedLabel, type HqInboxItem } from "./inbox";
+import {
+  hqInboxItems,
+  hqModeratorFailureForTask,
+  hqWaitedLabel,
+  HQ_HOST_ROOM_REMINDER_ROW_PREFIX,
+  HQ_MODERATOR_FAILURE_ROW_PREFIX,
+  type HqInboxItem,
+} from "./inbox";
 import { hqRegistryToEditable, resolveHqRegistry, type HqRegistryView } from "./registry";
 
 const NOW = new Date("2026-12-14T06:00:00.000Z").getTime();
@@ -255,6 +262,96 @@ describe("hqInboxItems", () => {
     expect(hqInboxItems(resolveHqRegistry(registry))).toHaveLength(1);
     registry = hqRegistryMarkRead(registry, "group", mention.id);
     expect(hqInboxItems(resolveHqRegistry(registry))).toEqual([]);
+  });
+
+  it("surfaces moderator-round failure rows with their reason and does not reset task age", () => {
+    const reason = "Agentic moderator round failed: provider quota exceeded";
+    const view = saved(
+      [
+        row({ id: "m1", body: "hello", createdAt: NOW - 30 * 60_000 }),
+        row({
+          id: `${HQ_MODERATOR_FAILURE_ROW_PREFIX}group:trigger-1:task-1`,
+          body: reason,
+          authorKey: "system",
+          kind: "system",
+          attention: true,
+          createdAt: NOW - 5_000,
+        }),
+      ],
+      {
+        tasks: [task({ id: "task-1", title: "Ship the docs", status: "proposed" })],
+      },
+    );
+    const items = hqInboxItems(view);
+    expect(items.map((item) => item.id)).toEqual([
+      `moderator_failed:${HQ_MODERATOR_FAILURE_ROW_PREFIX}group:trigger-1:task-1`,
+      "approval:task-1",
+    ]);
+    expect(items[0]?.title).toBe(reason);
+    // The bookkeeping row is not activity: the proposed task still ages from the last real row.
+    expect(items[1]?.createdAt).toBe(NOW - 30 * 60_000);
+    expect(hqModeratorFailureForTask(view.messages, view.tasks[0]!, view.tasks)).toBeTruthy();
+  });
+
+  it("recognizes legacy hq-mod-incident rows as moderator failures too", () => {
+    const view = saved([
+      row({
+        id: "hq-mod-incident:group:trigger-2",
+        body: "Agentic moderator round failed: timeout",
+        authorKey: "system",
+        kind: "system",
+        attention: true,
+      }),
+    ]);
+    expect(hqInboxItems(view).map((item) => item.kind)).toEqual(["moderator_failed"]);
+  });
+
+  it("shows the host-room reminder only for host-moderated rooms", () => {
+    const rows = [
+      row({
+        id: `${HQ_HOST_ROOM_REMINDER_ROW_PREFIX}group:trigger-3`,
+        body: "Host room thread ended without a task",
+        authorKey: "system",
+        kind: "system",
+        attention: true,
+      }),
+    ];
+    const hostView = saved(rows);
+    expect(
+      (hostView.rooms[0] as { readonly ownerKey?: string } | undefined)?.ownerKey,
+    ).toBeUndefined();
+    expect(hqInboxItems(hostView).map((item) => item.kind)).toEqual(["host_reminder"]);
+    expect(hqInboxItems(hostView)[0]?.title).toBe("Host room thread ended without a task");
+
+    let owned = hqRegistryToEditable(null);
+    owned = {
+      ...owned,
+      rooms: owned.rooms.map((room, index) => (index === 0 ? { ...room, ownerKey: "dsh" } : room)),
+    };
+    const agentView = resolveHqRegistry(owned);
+    expect(hqInboxItems(agentView)).toEqual([]);
+  });
+
+  it("attaches a moderator failure to the named task or its newest pending sibling", () => {
+    const rows = [
+      row({
+        id: `${HQ_MODERATOR_FAILURE_ROW_PREFIX}group:trigger-4:task-2`,
+        body: "Model unavailable",
+        authorKey: "system",
+        kind: "system",
+        attention: true,
+        createdAt: NOW - 5_000,
+      }),
+    ];
+    const tasks = [
+      task({ id: "task-1", title: "First", status: "proposed", statusAt: NOW - 60_000 }),
+      task({ id: "task-2", title: "Second", status: "proposed", statusAt: NOW - 50_000 }),
+    ];
+    expect(hqModeratorFailureForTask(rows, tasks[1]!, tasks)?.body).toBe("Model unavailable");
+    expect(hqModeratorFailureForTask(rows, tasks[0]!, tasks)).toBeUndefined();
+    const unnamed = [row({ ...rows[0]!, id: `${HQ_MODERATOR_FAILURE_ROW_PREFIX}group:trigger-5` })];
+    expect(hqModeratorFailureForTask(unnamed, tasks[1]!, tasks)?.body).toBe("Model unavailable");
+    expect(hqModeratorFailureForTask(unnamed, tasks[0]!, tasks)).toBeUndefined();
   });
 });
 
